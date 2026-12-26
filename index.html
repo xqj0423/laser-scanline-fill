@@ -1,0 +1,1320 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
+<link rel="icon" href="data:,">
+<title>激光扫描线填充 V3</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #10141a; --panel: #171d26; --line: #303c4a; --muted: #aab8c9;
+    --text: #edf3f9; --mint: #8df4bd; --cyan: #61d9ee;
+    font: 15px/1.55 system-ui, "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text);
+  }
+  * { box-sizing: border-box }
+  body { margin: 0 }
+  main { max-width: 1320px; margin: auto; padding: 36px clamp(14px, 4vw, 48px) }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0 0 20px }
+  h1, h2, p { margin: 0 }
+  h1 { font-size: clamp(24px, 4vw, 37px); line-height: 1.15 }
+  h1 small { font: 600 .46em ui-monospace, monospace; color: var(--mint) }
+  h2 { font-size: 16px }
+  .muted, label, summary { color: var(--muted) }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 302px; gap: 16px }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; min-width: 0 }
+  .toolbar, .transport, .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px }
+  .transport { border-top: 1px solid var(--line) }
+  .legend { justify-content: space-between; color: var(--muted); font-size: 12px; padding-block: 8px }
+  .swatch { display: inline-block; width: 48px; height: 3px; vertical-align: middle; margin-right: 7px; background: linear-gradient(90deg, var(--cyan), var(--mint), #e7f78c) }
+  .stroke-key { display: inline-block; width: 16px; border-top: 2px solid #8199ac; vertical-align: middle; margin-right: 5px }
+  .stroke-key.shifted { border-top: 2px dashed var(--cyan) }
+  .stage { position: relative; isolation: isolate; height: clamp(320px, 53vh, 560px); background: #101721 }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block }
+  #overlay { touch-action: manipulation }
+  #overlay.drawing { cursor: crosshair }
+  button, input, select { font: inherit; color: inherit; max-width: 100% }
+  button, select, input[type=number] { min-height: 38px; border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; background: #202a36 }
+  button, select, summary { cursor: pointer }
+  button:hover:enabled, select:hover { border-color: #7d95ab }
+  button:active:enabled { transform: translateY(1px) }
+  button:disabled { opacity: .45; cursor: default }
+  :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px }
+  button.primary { background: var(--mint); color: #0c251d; border-color: var(--mint); font-weight: 700 }
+  aside { padding: 17px; align-self: start }
+  fieldset { margin: 0; padding: 0; border: 0; min-width: 0 }
+  .settings { display: grid; gap: 10px; margin: 12px 0 18px }
+  .settings label { display: grid; grid-template-columns: 1fr 112px; align-items: center; gap: 8px }
+  .settings input { width: 100%; font-variant-numeric: tabular-nums }
+  .settings button { margin-top: 2px }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--line); margin: 10px 0 16px }
+  .stats div { padding: 9px; background: #111822; min-width: 0 }
+  .stats dt { font-size: 12px; color: var(--muted) }
+  .stats dd { margin: 3px 0 0; font: 600 16px/1.3 ui-monospace, Consolas, monospace; color: var(--mint); overflow-wrap: anywhere }
+  .checks { display: grid; gap: 8px }
+  details { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px }
+  details p { margin-top: 7px; font-size: 13px }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.55 ui-monospace, Consolas, monospace; margin: 8px 0 0 }
+  #status { padding: 5px 12px 10px; min-height: 35px; color: var(--muted); font-size: 13px }
+  #status.error { color: #ffb4a5 }
+  #progress { margin-left: auto; font: 14px ui-monospace, Consolas, monospace; color: var(--mint) }
+  @media (max-width: 800px) {
+    main { padding-top: 22px }
+    .layout { grid-template-columns: minmax(0, 1fr) }
+    .stage { height: clamp(320px, 48vh, 480px) }
+  }
+  @media (max-width: 430px) {
+    .toolbar, .transport { padding: 9px; gap: 6px }
+    button, select { padding-inline: 8px }
+    header { margin-bottom: 14px }
+  }
+  @media (prefers-reduced-motion: reduce) { button:active:enabled { transform: none } }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>激光扫描线填充 <small>V3</small></h1></header>
+  <div class="layout">
+    <section class="panel" aria-label="轮廓与加工顺序">
+      <fieldset id="shapeControls" class="toolbar" aria-label="轮廓工具">
+        <select id="preset" aria-label="预置轮廓">
+          <option value="hole">矩形带孔</option>
+          <option value="circle">圆（128 边近似）</option>
+          <option value="concave">凹多边形</option>
+          <option value="islands">两个分离轮廓</option>
+          <option value="custom" disabled>手绘轮廓</option>
+          <option value="stress" disabled>十万段压测</option>
+        </select>
+        <button id="newRing">开始画轮廓</button>
+        <button id="undo" disabled>撤上一个点</button>
+        <button id="closeRing" disabled>闭合轮廓</button>
+        <button id="clear">清空</button>
+      </fieldset>
+      <div class="stage" id="stage">
+        <canvas id="base" aria-hidden="true"></canvas>
+        <canvas id="overlay" aria-label="毫米坐标画布，绘制时点击添加顶点">当前浏览器不支持 Canvas。</canvas>
+      </div>
+      <div class="legend">
+        <span><i class="swatch"></i>加工顺序 · 早 → 晚</span>
+        <span><i class="stroke-key"></i>原轮廓</span>
+        <span><i class="stroke-key shifted"></i>非零偏置轮廓</span>
+        <span id="scaleLabel"></span>
+      </div>
+      <fieldset class="transport" aria-label="加工顺序控制">
+        <button id="reset" title="回到第 0 步">重置</button>
+        <button id="prev">上一步</button>
+        <button id="next">下一步</button>
+        <button id="play" class="primary">播放</button>
+        <output id="progress" aria-label="当前段与总段数">0 / 0</output>
+      </fieldset>
+      <div id="status" role="status"></div>
+    </section>
+    <aside class="panel" aria-label="参数与校验">
+      <h2>扫描参数</h2>
+      <form id="params">
+        <fieldset id="parameterControls" class="settings">
+          <label>扫描角度 (°) <input id="angle" type="number" step="any" value="0" required></label>
+          <label>线距 (mm) <input id="spacing" type="number" step="any" value="2" required></label>
+          <label>起点偏移 (mm) <input id="offset" type="number" step="any" value="1" required></label>
+          <label>轮廓偏置量 (mm) <input id="contourOffset" type="number" step="any" value="0" required></label>
+          <button type="submit">计算填充</button>
+        </fieldset>
+      </form>
+      <h2>计算结果</h2>
+      <dl class="stats">
+        <div><dt>填充长度 (mm)</dt><dd id="length">—</dd></div>
+        <div><dt>线段数</dt><dd id="count">—</dd></div>
+        <div><dt>有效扫描行</dt><dd id="rows">—</dd></div>
+        <div><dt>算法耗时 (ms)</dt><dd id="time">—</dd></div>
+      </dl>
+      <div class="checks">
+        <button id="exportDxf" disabled>导出 DXF</button>
+        <button id="tests">运行单元测试</button>
+        <button id="stress">压测 100,000 段</button>
+      </div>
+      <div id="reports" aria-live="polite">
+        <pre id="dxfReport" hidden></pre>
+        <pre id="testReport" hidden></pre>
+        <pre id="benchReport" hidden></pre>
+      </div>
+      <details open>
+        <summary>扫描线怎么得到路径</summary>
+        <p>角度从 +X 逆时针量起。首行从轮廓的最小法向投影加偏移开始，偏移按线距取模。</p>
+        <p>每行取与非平行边的交点，边的法向区间取 [低端, 高端)。排序后两两配对，凹口、孔洞和轮廓间隙由奇偶规则留空。</p>
+        <p>按行蛇形往返，长度只累加填充段。</p>
+      </details>
+      <details open>
+        <summary>轮廓偏置与 DXF</summary>
+        <p>正偏置扩大材料区域，负偏置缩小。Clipper2 3.0.1 采用尖角连接（Miter，上限 2，过尖转方角），扫描线只填充偏置后的区域。</p>
+        <p>DXF 为 AutoCAD 2000 ASCII（AC1015），单位 mm。CONTOUR 为闭合多段线，HATCH 为按加工顺序写出的直线。</p>
+      </details>
+    </aside>
+  </div>
+</main>
+<script id="clipper2-ts">
+/*! clipper2-ts 3.0.1 | Angus Johnson (original C# version), TypeScript port by Jeremy Tribby
+Copyright (c) Angus Johnson 2010-2025
+Boost Software License - Version 1.0 - August 17th, 2003
+
+Permission is hereby granted, free of charge, to any person or organization
+obtaining a copy of the software and accompanying documentation covered by
+this license (the "Software") to use, reproduce, display, distribute,
+execute, and transmit the Software, and to prepare derivative works of the
+Software, and to permit third-parties to whom the Software is furnished to
+do so, all subject to the following:
+
+The copyright notices in the Software and this entire statement, including
+the above license grant, this restriction and the following disclaimer,
+must be included in all copies of the Software, in whole or in part, and
+all derivative works of the Software, unless such copies or derivative
+works are solely in the form of machine-executable object code generated by
+a source language processor.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT
+SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
+FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+*/
+var EmbeddedClipper2=(()=>{var rt=Object.defineProperty;var Jt=Object.getOwnPropertyDescriptor;var Wt=Object.getOwnPropertyNames;var jt=Object.prototype.hasOwnProperty;var Yt=(n,t,e)=>t in n?rt(n,t,{enumerable:!0,configurable:!0,writable:!0,value:e}):n[t]=e;var $t=(n,t)=>{for(var e in t)rt(n,e,{get:t[e],enumerable:!0})},Kt=(n,t,e,i)=>{if(t&&typeof t=="object"||typeof t=="function")for(let s of Wt(t))!jt.call(n,s)&&s!==e&&rt(n,s,{get:()=>t[s],enumerable:!(i=Jt(t,s))||i.enumerable});return n};var Qt=n=>Kt(rt({},"__esModule",{value:!0}),n);var f=(n,t,e)=>Yt(n,typeof t!="symbol"?t+"":t,e);var Te={};$t(Te,{ClipperOffset:()=>it,EndType:()=>O,JoinType:()=>T});var L;(function(n){n[n.NoClip=0]="NoClip",n[n.Intersection=1]="Intersection",n[n.Union=2]="Union",n[n.Difference=3]="Difference",n[n.Xor=4]="Xor"})(L||(L={}));var R;(function(n){n[n.Subject=0]="Subject",n[n.Clip=1]="Clip"})(R||(R={}));var w;(function(n){n[n.EvenOdd=0]="EvenOdd",n[n.NonZero=1]="NonZero",n[n.Positive=2]="Positive",n[n.Negative=3]="Negative"})(w||(w={}));var g;(function(n){n[n.IsOn=0]="IsOn",n[n.IsInside=1]="IsInside",n[n.IsOutside=2]="IsOutside"})(g||(g={}));var G=Number.MAX_SAFE_INTEGER,M=Math.floor(Math.sqrt(G));function K(n,t,e){let i=134217729*n,s=i-(i-n),r=n-s;i=134217729*t;let o=i-(i-t),l=t-o;return r*l-(e-s*o-r*o-s*l)}function pt(n,t,e,i){if(Math.abs(n)<67108864&&Math.abs(t)<67108864&&Math.abs(e)<67108864&&Math.abs(i)<67108864)return n*t-e*i;let s=n*t,r=e*i,o=s-r,l=s-o,h=s-(o+l)+(l-r);return o+(h+(K(n,t,s)-K(e,i,r)))}function xt(n,t,e,i){if(Math.abs(n)<67108864&&Math.abs(t)<67108864&&Math.abs(e)<67108864&&Math.abs(i)<67108864)return n*t+e*i;let s=n*t,r=e*i,o=s+r,l=o-s,h=s-(o-l)+(r-l);return o+(h+(K(n,t,s)+K(e,i,r)))}var gt=BigInt(0),ot=BigInt(2),_t=BigInt(4),te=BigInt(64),ee=BigInt("0xFFFFFFFFFFFFFFFF"),mt=BigInt("9223372036854775807"),$=Number(mt/_t),kt=Number(mt),Tt=1e-12,ie=.1,yt=Math.floor(M/2),se=Math.floor(Math.sqrt(Math.sqrt(G/4))),Dt=4194304;function ne(n){if(!Number.isFinite(n))throw new RangeError("Scale must be a finite number");let t=Math.abs(n);return t===0?Number.POSITIVE_INFINITY:G/t}function re(n,t,e){if(!Number.isFinite(n)||Math.abs(n)>t)throw new RangeError(`Scaled coordinate exceeds Number.MAX_SAFE_INTEGER in ${e}`)}function oe(n,t){if(!Number.isFinite(n)||Math.abs(n)>G)throw new RangeError(`Coordinate exceeds Number.MAX_SAFE_INTEGER in ${t}`)}function le(n,t,e){let i=t.x-n.x,s=e.y-t.y,r=t.y-n.y,o=e.x-t.x;return Math.abs(i)<M&&Math.abs(s)<M&&Math.abs(r)<M&&Math.abs(o)<M?i*s-r*o:pt(i,s,r,o)}function k(n,t,e){let i=t.x-n.x,s=e.y-t.y,r=t.y-n.y,o=e.x-t.x;if(Math.abs(i)<M&&Math.abs(s)<M&&Math.abs(r)<M&&Math.abs(o)<M){let u=i*s,c=r*o;return u>c?1:u<c?-1:0}if(!Number.isSafeInteger(i)||!Number.isSafeInteger(s)||!Number.isSafeInteger(r)||!Number.isSafeInteger(o)){if(Bt(n,t,e))return Ft(n,t,e);let u=i*s,c=r*o;return u>c?1:u<c?-1:0}let l=BigInt(i)*BigInt(s),h=BigInt(r)*BigInt(o);return l===h?0:l>h?1:-1}function Bt(n,t,e){return Number.isSafeInteger(n.x)&&Number.isSafeInteger(n.y)&&Number.isSafeInteger(t.x)&&Number.isSafeInteger(t.y)&&Number.isSafeInteger(e.x)&&Number.isSafeInteger(e.y)}function Ft(n,t,e){let i=BigInt(t.x),s=BigInt(t.y),r=(i-BigInt(n.x))*(BigInt(e.y)-s),o=(s-BigInt(n.y))*(BigInt(e.x)-i);return r>o?1:r<o?-1:0}function ue(n){if(n<-8||n>8)throw new Error("Error: Precision is out of range.")}function he(n){return Math.abs(n)<=Tt}function ce(n){return n<0?-1:n>0?1:0}function ae(n,t){let e=BigInt(n),i=BigInt(t),s=e*i;return{lo64:s&ee,hi64:s>>te}}function Ht(n,t,e,i){let s=Math.abs(n),r=Math.abs(t),o=Math.abs(e),l=Math.abs(i);if(s<M&&r<M&&o<M&&l<M)return n*t===e*i;let h=(n<0?-1:n>0?1:0)*(t<0?-1:t>0?1:0),u=(e<0?-1:e>0?1:0)*(i<0?-1:i>0?1:0);if(h!==u)return!1;if(h===0)return!0;if(!Number.isSafeInteger(s)||!Number.isSafeInteger(r)||!Number.isSafeInteger(o)||!Number.isSafeInteger(l))return n*t===e*i;let c=BigInt(s),a=BigInt(r),d=BigInt(o),p=BigInt(l);return c*a===d*p}function fe(n,t,e){let i=t.x-n.x,s=e.y-t.y,r=t.y-n.y,o=e.x-t.x;return Math.abs(i)<M&&Math.abs(s)<M&&Math.abs(r)<M&&Math.abs(o)<M?i*s===r*o:de(n,t,e,i,s,r,o)}function de(n,t,e,i,s,r,o){return(!Number.isSafeInteger(i)||!Number.isSafeInteger(s)||!Number.isSafeInteger(r)||!Number.isSafeInteger(o))&&Bt(n,t,e)?Ft(n,t,e)===0:Ht(i,s,r,o)}function pe(n,t,e){let i=t.x-n.x,s=e.x-t.x,r=t.y-n.y,o=e.y-t.y;return Math.abs(i)<M&&Math.abs(s)<M&&Math.abs(r)<M&&Math.abs(o)<M?i*s+r*o:xt(i,s,r,o)}function xe(n,t,e){let i=t.x-n.x,s=e.x-t.x,r=t.y-n.y,o=e.y-t.y;if(Math.abs(i)<M&&Math.abs(s)<M&&Math.abs(r)<M&&Math.abs(o)<M){let h=i*s+r*o;return h>0?1:h<0?-1:0}if(!Number.isSafeInteger(i)||!Number.isSafeInteger(s)||!Number.isSafeInteger(r)||!Number.isSafeInteger(o)){let h=i*s+r*o;return h>0?1:h<0?-1:0}let l=BigInt(i)*BigInt(s)+BigInt(r)*BigInt(o);return l===gt?0:l>gt?1:-1}function ge(n){let t=n.length;if(t<3)return 0;let e=!0;for(let r=0;r<t&&e;r++){let o=n[r];(Math.abs(o.x)>=yt||Math.abs(o.y)>=yt)&&(e=!1)}let i=n[t-1];if(e){let r=0;for(let o of n)r+=(i.y+o.y)*(i.x-o.x),i=o;return r*.5}let s=gt;for(let r of n){let o=i.y+r.y,l=i.x-r.x;if(Number.isSafeInteger(o)&&Number.isSafeInteger(l))s+=BigInt(o)*BigInt(l);else if(Number.isSafeInteger(i.y)&&Number.isSafeInteger(r.y)&&Number.isSafeInteger(i.x)&&Number.isSafeInteger(r.x)){let h=BigInt(i.y)+BigInt(r.y),u=BigInt(i.x)-BigInt(r.x);s+=h*u}else s+=BigInt(Math.round(o*l));i=r}return Number(s)*.5}function ye(n,t){return n.y*t.x-t.y*n.x}function be(n,t){return n.x*t.x+n.y*t.y}function Q(n){let t=Math.floor(n+.5),e=t-n;return(e>.5||e===.5&&(t&1)!==0)&&(t-=1),t}function H(n){return n>0?Math.round(n):-Math.round(-n)+0}function Ie(n){return n>=$||n<=-$?kt:Math.round(n)}function me(n,t,e,i){let s=n,r=t,o=e,l=i;(t.y>n.y||t.y===n.y&&t.x<n.x)&&(s=t,r=n),(i.y>e.y||i.y===e.y&&i.x<e.x)&&(o=i,l=e);let h=r.y-s.y,u=r.x-s.x,c=l.y-o.y,a=l.x-o.x,d=pt(h,a,c,u);if(d===0)return null;let p=pt(s.x-o.x,c,s.y-o.y,a)/d;return p<=0?{x:s.x,y:s.y,z:s.z||0}:p>=1?{x:r.x,y:r.y,z:r.z||0}:{x:Q(s.x+p*u)+0,y:Q(s.y+p*h)+0,z:0}}function we(n,t,e,i){let s=t.y-n.y,r=t.x-n.x,o=i.y-e.y,l=i.x-e.x,h=s*l-o*r;if(h===0)return{success:!1,ip:{x:0,y:0,z:0}};let u=((n.x-e.x)*o-(n.y-e.y)*l)/h,c;return u<=0?c={...n,z:0}:u>=1?c={...t,z:0}:c={x:n.x+u*r,y:n.y+u*s,z:0},{success:!0,ip:c}}function Ee(n,t,e,i,s=!1){if(!s){let u=k(n,e,i),c=k(t,e,i),a=k(e,n,t),d=k(i,n,t);return u!==0&&c!==0&&u!==c&&a!==0&&d!==0&&a!==d}let r=k(n,e,i),o=k(t,e,i);if(r!==0&&r===o)return!1;let l=k(e,n,t),h=k(i,n,t);return l!==0&&l===h?!1:r!==0||o!==0||l!==0||h!==0}function bt(n){if(n.length===0)return{left:0,top:0,right:0,bottom:0};let t={left:Number.MAX_SAFE_INTEGER,top:Number.MAX_SAFE_INTEGER,right:Number.MIN_SAFE_INTEGER,bottom:Number.MIN_SAFE_INTEGER};for(let e of n)e.x<t.left&&(t.left=e.x),e.x>t.right&&(t.right=e.x),e.y<t.top&&(t.top=e.y),e.y>t.bottom&&(t.bottom=e.y);return t.left===Number.MAX_SAFE_INTEGER?{left:0,top:0,right:0,bottom:0}:t}function Se(n,t,e){if(t.x===e.x&&t.y===e.y)return{x:t.x,y:t.y,z:0};let i=e.x-t.x,s=e.y-t.y,r=xt(n.x-t.x,i,n.y-t.y,s)/xt(i,i,s,s),o=r<0?0:r>1?1:r;return{x:t.x+Q(o*i),y:t.y+Q(o*s),z:0}}function It(n,t){let e=t.length,i=0;if(e<3)return g.IsOutside;for(;i<e&&t[i].y===n.y;)i++;if(i===e)return g.IsOutside;let s=t[i].y<n.y,r=s,o=0,l=i+1,h=e;for(;;){if(l===h){if(h===0||i===0)break;h=i,l=0}if(s)for(;l<h&&t[l].y<n.y;)l++;else for(;l<h&&t[l].y>n.y;)l++;if(l===h)continue;let c=t[l],a=l>0?t[l-1]:t[e-1];if(c.y===n.y){if(c.x===n.x||c.y===a.y&&n.x<a.x!=n.x<c.x)return g.IsOn;if(l++,l===i)break;continue}if(!(n.x<c.x&&n.x<a.x))if(n.x>a.x&&n.x>c.x)o=1-o;else{let d=k(a,c,n);if(d===0)return g.IsOn;d<0===s&&(o=1-o)}s=!s,l++}if(s===r)return o===0?g.IsOutside:g.IsInside;l===e&&(l=0);let u=l===0?k(t[e-1],t[0],n):k(t[l-1],t[l],n);return u===0?g.IsOn:(u<0===s&&(o=1-o),o===0?g.IsOutside:g.IsInside)}var U=G/4;function Xt(n,t,e,i=0,s=0){let r=e.length,o=0;if(r<3)return g.IsOutside;for(;o<r&&(e[o].y-s)*2===t;)o++;if(o===r)return g.IsOutside;let l=(e[o].y-s)*2<t,h=l,u=0,c=o+1,a=r;for(;;){if(c===a){if(a===0||o===0)break;a=o,c=0}if(l)for(;c<a&&(e[c].y-s)*2<t;)c++;else for(;c<a&&(e[c].y-s)*2>t;)c++;if(c===a)continue;let p=e[c],y=c>0?e[c-1]:e[r-1],E=(p.x-i)*2,S=(p.y-s)*2,v=(y.x-i)*2;if(S===t){if(E===n||p.y===y.y&&n<v!=n<E)return g.IsOn;if(c++,c===o)break;continue}if(!(n<E&&n<v))if(n>v&&n>E)u=1-u;else{let N=dt(y,p,n,t,i,s);if(N===0)return g.IsOn;N<0===l&&(u=1-u)}l=!l,c++}if(l===h)return u===0?g.IsOutside:g.IsInside;c===r&&(c=0);let d=c===0?dt(e[r-1],e[0],n,t,i,s):dt(e[c-1],e[c],n,t,i,s);return d===0?g.IsOn:(d<0===l&&(u=1-u),u===0?g.IsOutside:g.IsInside)}function dt(n,t,e,i,s,r){let o=t.x-s,l=t.y-r;return k({x:n.x-s,y:n.y-r},{x:o,y:l},{x:e-o,y:i-l})}function ve(n,t){let e=g.IsOn;for(let c of n)switch(It(c,t)){case g.IsOutside:if(e===g.IsOutside)return!1;e=g.IsOutside;break;case g.IsInside:if(e===g.IsInside)return!0;e=g.IsInside;break;default:break}let i=bt(n),s=bt(t),r=i.left,o=i.top;if(Number.isSafeInteger(r)&&Number.isSafeInteger(o)&&Number.isSafeInteger(i.right)&&Number.isSafeInteger(i.bottom)&&Number.isSafeInteger(s.left)&&Number.isSafeInteger(s.right)&&Number.isSafeInteger(s.top)&&Number.isSafeInteger(s.bottom)&&i.right-r<=U&&i.bottom-o<=U&&Math.abs(s.left-r)<=U&&Math.abs(s.right-r)<=U&&Math.abs(s.top-o)<=U&&Math.abs(s.bottom-o)<=U){let c=e!==g.IsOn,a=g.IsOn;for(let d=0,p=n.length-1;d<n.length;p=d++){let y=Xt(n[p].x-r+(n[d].x-r),n[p].y-o+(n[d].y-o),t,r,o);if(y!==g.IsOn){if(!c||y===a)return y===g.IsInside;a=y}}if(c&&(a===g.IsOn||a===e))return e===g.IsInside}let l,h;return Number.isSafeInteger(i.left)&&Number.isSafeInteger(i.right)&&Math.abs(i.left)+Math.abs(i.right)>Number.MAX_SAFE_INTEGER?(l=Number((BigInt(i.left)+BigInt(i.right))/ot),h=Number((BigInt(i.top)+BigInt(i.bottom))/ot)):(l=Math.trunc((i.left+i.right)/2),h=Math.trunc((i.top+i.bottom)/2)),It({x:l,y:h},t)!==g.IsOutside}function zt(n,t){let e=n.length,i=[];if(e===0)return i;let s=n[0];i.push(s);for(let r=1;r<e;r++){let o=n[r];(s.x!==o.x||s.y!==o.y)&&(s=o,i.push(s))}for(;t&&i.length>1&&i[i.length-1].x===i[0].x&&i[i.length-1].y===i[0].y;)i.pop();return i}function Vt(n,t,e=0,i=0){if(e<=0&&(e=t),!(t>0&&Number.isFinite(t)&&Number.isFinite(e)))return[];if(!(Math.abs(n.x)+t<=G&&Math.abs(n.y)+e<=G))return[];if(i<=2){let u=Math.PI*Math.sqrt((t+e)/2);if(!(u<=Dt))return[];i=Math.trunc(u),i<3&&(i=3)}let s=Math.sin(2*Math.PI/i),r=Math.cos(2*Math.PI/i),o=r,l=s,h=[{x:H(n.x+t),y:n.y}];for(let u=1;u<i;++u){h.push({x:H(n.x+t*o),y:H(n.y+e*l)});let c=o*r-l*s;l=l*r+o*s,o=c}return h}var x={MaxInt64:mt,MaxCoord:$,max_coord:$,min_coord:-$,Invalid64:kt,floatingPointTolerance:Tt,defaultMinimumEdgeLength:ie,maxCoordForSafeAreaProduct:yt,maxCoordForSafeCrossSq:se,maxArcSteps:Dt,maxSafeCoordinateForScale:ne,checkSafeScaleValue:re,ensureSafeInteger:oe,productError:K,crossProduct:le,crossProductSign:k,checkPrecision:ue,isAlmostZero:he,triSign:ce,multiplyUInt64:ae,productsAreEqual:Ht,isCollinear:fe,dotProduct:pe,dotProductSign:xe,area:ge,crossProductD:ye,dotProductD:be,roundToEven:Q,roundAwayFromZero:H,checkCastInt64:Ie,getLineIntersectPt:me,getLineIntersectPtD:we,segsIntersect:Ee,getBounds:bt,getClosestPtOnSegment:Se,pointInPolygon:It,pointInPolygon2x:Xt,path2ContainsPath1:ve},wt={create(n=0,t=0,e=0){return{x:H(n),y:H(t),z:e}},fromPointD(n){return x.ensureSafeInteger(n.x,"Point64Utils.fromPointD"),x.ensureSafeInteger(n.y,"Point64Utils.fromPointD"),{x:H(n.x),y:H(n.y),z:n.z||0}},scale(n,t){return{x:H(n.x*t),y:H(n.y*t),z:n.z||0}},equals(n,t){return n.x===t.x&&n.y===t.y},add(n,t){if(Number.isSafeInteger(n.x)&&Number.isSafeInteger(t.x)&&Number.isSafeInteger(n.y)&&Number.isSafeInteger(t.y)){let e=n.x+t.x,i=n.y+t.y;return Number.isSafeInteger(e)&&Number.isSafeInteger(i)?{x:e,y:i,z:0}:{x:Number(BigInt(n.x)+BigInt(t.x)),y:Number(BigInt(n.y)+BigInt(t.y)),z:0}}return{x:n.x+t.x,y:n.y+t.y,z:0}},subtract(n,t){return{x:n.x-t.x,y:n.y-t.y,z:0}},toString(n){return n.z!==void 0&&n.z!==0?`${n.x},${n.y},${n.z} `:`${n.x},${n.y} `}},qt={create(n=0,t=0,e=0){return{x:n,y:t,z:e}},fromPoint64(n){return{x:n.x,y:n.y,z:n.z||0}},scale(n,t){return{x:n.x*t,y:n.y*t,z:n.z||0}},equals(n,t){return x.isAlmostZero(n.x-t.x)&&x.isAlmostZero(n.y-t.y)},negate(n){n.x=-n.x,n.y=-n.y},toString(n,t=2){return n.z!==void 0&&n.z!==0?`${n.x.toFixed(t)},${n.y.toFixed(t)},${n.z}`:`${n.x.toFixed(t)},${n.y.toFixed(t)}`}},J={create(n=0,t=0,e=0,i=0){return{left:n,top:t,right:e,bottom:i}},createInvalid(){return{left:Number.MAX_SAFE_INTEGER,top:Number.MAX_SAFE_INTEGER,right:Number.MIN_SAFE_INTEGER,bottom:Number.MIN_SAFE_INTEGER}},width(n){return n.right-n.left},height(n){return n.bottom-n.top},isEmpty(n){return n.bottom<=n.top||n.right<=n.left},isValid(n){return n.left<Number.MAX_SAFE_INTEGER},midPoint(n){if(Number.isSafeInteger(n.left)&&Number.isSafeInteger(n.right)&&Math.abs(n.left)+Math.abs(n.right)>Number.MAX_SAFE_INTEGER){let t=Number((BigInt(n.left)+BigInt(n.right))/ot),e=Number((BigInt(n.top)+BigInt(n.bottom))/ot);return{x:t,y:e}}return{x:Math.trunc((n.left+n.right)/2)+0,y:Math.trunc((n.top+n.bottom)/2)+0}},contains(n,t){return t.x>n.left&&t.x<n.right&&t.y>n.top&&t.y<n.bottom},containsRect(n,t){return t.left>=n.left&&t.right<=n.right&&t.top>=n.top&&t.bottom<=n.bottom},intersects(n,t){return Math.max(n.left,t.left)<=Math.min(n.right,t.right)&&Math.max(n.top,t.top)<=Math.min(n.bottom,t.bottom)},asPath(n){return[{x:n.left,y:n.top,z:0},{x:n.right,y:n.top,z:0},{x:n.right,y:n.bottom,z:0},{x:n.left,y:n.bottom,z:0}]}},Me={create(n=0,t=0,e=0,i=0){return{left:n,top:t,right:e,bottom:i}},createInvalid(){return{left:Number.MAX_VALUE,top:Number.MAX_VALUE,right:-Number.MAX_VALUE,bottom:-Number.MAX_VALUE}},width(n){return n.right-n.left},height(n){return n.bottom-n.top},isEmpty(n){return n.bottom<=n.top||n.right<=n.left},midPoint(n){return{x:(n.left+n.right)/2,y:(n.top+n.bottom)/2}},contains(n,t){return t.x>n.left&&t.x<n.right&&t.y>n.top&&t.y<n.bottom},containsRect(n,t){return t.left>=n.left&&t.right<=n.right&&t.top>=n.top&&t.bottom<=n.bottom},intersects(n,t){return Math.max(n.left,t.left)<Math.min(n.right,t.right)&&Math.max(n.top,t.top)<Math.min(n.bottom,t.bottom)},asPath(n){return[{x:n.left,y:n.top,z:0},{x:n.right,y:n.top,z:0},{x:n.right,y:n.bottom,z:0},{x:n.left,y:n.bottom,z:0}]}};var Be=Object.freeze(J.createInvalid()),Fe=Object.freeze(Me.createInvalid());var _=BigInt(0),Pe=BigInt(1),Le=BigInt(4),I;(function(n){n[n.None=0]="None",n[n.OpenStart=1]="OpenStart",n[n.OpenEnd=2]="OpenEnd",n[n.LocalMax=4]="LocalMax",n[n.LocalMin=8]="LocalMin"})(I||(I={}));var Et=class{constructor(){f(this,"data",[])}push(t){this.data.push(t),this.siftUp(this.data.length-1)}peek(){return this.data.length===0?null:this.data[0]}pop(){if(this.data.length===0)return null;let t=this.data[0],e=this.data.pop();return this.data.length>0&&(this.data[0]=e,this.siftDown(0)),t}clear(){this.data.length=0}siftUp(t){let e=this.data[t];for(;t>0;){let i=t-1>>1;if(this.data[i]>=e)break;this.data[t]=this.data[i],t=i}this.data[t]=e}siftDown(t){let e=this.data.length,i=this.data[t];for(;;){let s=(t<<1)+1;if(s>=e)break;let r=s+1,o=s;if(r<e&&this.data[r]>this.data[s]&&(o=r),this.data[o]<=i)break;this.data[t]=this.data[o],t=o}this.data[t]=i}},W=class{constructor(t,e,i){f(this,"pt");f(this,"next",null);f(this,"prev",null);f(this,"flags");this.pt=t,this.flags=e,this.prev=i}},lt=class{constructor(t,e,i=!1){f(this,"vertex");f(this,"polytype");f(this,"isOpen");this.vertex=t,this.polytype=e,this.isOpen=i}equals(t){return t!==null&&this.vertex===t.vertex}};function Oe(n,t,e){return{pt:n,edge1:t,edge2:e}}var z=class{constructor(t,e){f(this,"pt");f(this,"next");f(this,"prev");f(this,"outrec");f(this,"horz");this.pt=t,this.outrec=e,this.next=this,this.prev=this,this.horz=null}},B;(function(n){n[n.None=0]="None",n[n.Left=1]="Left",n[n.Right=2]="Right"})(B||(B={}));var Zt;(function(n){n[n.Bottom=0]="Bottom",n[n.Middle=1]="Middle",n[n.Top=2]="Top"})(Zt||(Zt={}));var V=class{constructor(){f(this,"edgeA",[]);f(this,"edgeB",[]);f(this,"stripes",[]);f(this,"yMin",0);f(this,"stripeHeight",1);f(this,"stripeCount",1)}get edgeCount(){return this.edgeA.length}get empty(){return this.edgeA.length===0}yToStripe(t){let e=Math.trunc((t-this.yMin)/this.stripeHeight);return e<0?0:e>=this.stripeCount?this.stripeCount-1:e}build(t,e){this.edgeA=t,this.edgeB=e,this.stripes=[];let i=t.length;if(i===0){this.yMin=0,this.stripeHeight=1,this.stripeCount=1;return}let s=t[0].y,r=s;for(let u=0;u<i;u++){let c=t[u].y,a=e[u].y;c<s&&(s=c),a<s&&(s=a),c>r&&(r=c),a>r&&(r=a)}if(this.yMin=s,r===s){this.edgeA=[],this.edgeB=[];return}let o=Math.trunc(Math.sqrt(i));o<1&&(o=1),o>65536&&(o=65536),this.stripeCount=o,this.stripeHeight=Math.max(1,Math.floor((r-s+o-1)/o));let l=0;for(let u=0;u<i;u++){let c=t[u].y,a=e[u].y;l+=this.yToStripe(c>a?c:a)-this.yToStripe(c<a?c:a)+1}if(l>i*8){this.edgeA=[],this.edgeB=[];return}let h=new Array(o);for(let u=0;u<o;u++)h[u]=[];for(let u=0;u<i;u++){let c=t[u].y,a=e[u].y,d=this.yToStripe(c<a?c:a),p=this.yToStripe(c>a?c:a);for(let y=d;y<=p;y++)h[y].push(u)}this.stripes=h}buildFromPath(t){let e=[],i=[],s=t.length;if(s>=3)for(let r=0,o=s-1;r<s;o=r++)(t[o].x!==t[r].x||t[o].y!==t[r].y)&&(e.push(t[o]),i.push(t[r]));this.build(e,i)}buildFromRing(t){let e=[],i=[];if(t!==null&&t.next!==t&&t.prev!==t.next){let s=t;do{let r=s.next;(s.pt.x!==r.pt.x||s.pt.y!==r.pt.y)&&(e.push(s.pt),i.push(r.pt)),s=r}while(s!==t)}this.build(e,i)}pointInPolygon(t){if(this.edgeA.length===0)return g.IsOutside;let e=this.stripes[this.yToStripe(t.y)],i=this.edgeA,s=this.edgeB,r=t.x,o=t.y,l=!1;for(let h=0,u=e.length;h<u;h++){let c=i[e[h]],a=s[e[h]],d=c.y>o,p=a.y>o;if(d===p&&c.y!==o&&a.y!==o||c.x<r&&a.x<r)continue;let y=x.crossProductSign(c,a,t);if(y===0&&r>=(c.x<a.x?c.x:a.x))return g.IsOn;d!==p&&(p?y>0:y<0)&&(l=!l)}return l?g.IsInside:g.IsOutside}};f(V,"defaultThreshold",64);var St=class{constructor(){f(this,"idx",0);f(this,"owner",null);f(this,"frontEdge",null);f(this,"backEdge",null);f(this,"pts",null);f(this,"polypath",null);f(this,"bounds",{left:0,top:0,right:0,bottom:0});f(this,"path",[]);f(this,"isOpen",!1);f(this,"splits",null);f(this,"recursiveSplit",null);f(this,"isSweepRing",!1);f(this,"isSweepOuter",!1);f(this,"nestsAsSweep",!1);f(this,"isJoined",!1);f(this,"isDisposed",!1);f(this,"hasRoundedPt",!1);f(this,"isCleaned",!1);f(this,"pipIndex",null);f(this,"cleanPath",null)}},vt=class{constructor(t){f(this,"ring");f(this,"ax");f(this,"ay");f(this,"qx");f(this,"qy");f(this,"x");f(this,"y");f(this,"height");f(this,"isOuter");f(this,"subj",0);f(this,"clip",0);f(this,"others",0);this.ring=t;let e=t.pts,i=e.pt,s=e.next.pt,r=e.prev.pt,o=s.x-i.x,l=s.y-i.y,h=r.x-i.x,u=r.y-i.y;this.ax=i.x,this.ay=i.y,this.qx=o+h,this.qy=l+u,this.x=i.x+this.qx/3,this.y=i.y+this.qy/3,this.height=i.y+Math.floor(this.qy/3),this.isOuter=o*u-l*h>0;let c=0x4000000000000;(Math.abs(o)>c||Math.abs(l)>c||Math.abs(h)>c||Math.abs(u)>c)&&(this.subj=NaN)}},Mt=class n{constructor(t){f(this,"cells",[]);f(this,"byHeight");f(this,"count");f(this,"left");f(this,"top");f(this,"cellWidth");f(this,"cellHeight");let e=t[0].x,i=e,s=t[0].y,r=s;for(let o of t)o.x<e?e=o.x:o.x>i&&(i=o.x),o.y<s?s=o.y:o.y>r&&(r=o.y);this.count=Math.ceil(Math.sqrt(t.length)),this.left=e,this.top=s,this.cellWidth=Math.max(1,(i-e)/this.count),this.cellHeight=Math.max(1,(r-s)/this.count);for(let o=this.count*this.count;o>0;o--)this.cells.push([]);for(let o of t)this.cells[this.row(o.y)*this.count+this.column(o.x)].push(o);this.byHeight=t.slice().sort(n.compareHeights)}column(t){let e=Math.floor((t-this.left)/this.cellWidth);return e<0?0:e>=this.count?this.count-1:e}row(t){let e=Math.floor((t-this.top)/this.cellHeight);return e<0?0:e>=this.count?this.count-1:e}within(t,e){let i=t.left-1,s=t.top-1,r=t.right+1,o=t.bottom+1,l=this.column(i),h=this.column(r),u=this.row(s),c=this.row(o);if((h-l+1)*(c-u+1)*4>this.cells.length)return this.byHeight;e.length=0;for(let a=u;a<=c;a++)for(let d=l;d<=h;d++)for(let p of this.cells[a*this.count+d])p.x>=i&&p.x<=r&&p.y>=s&&p.y<=o&&e.push(p);return e.length>1&&e.sort(n.compareHeights),e}static compareHeights(t,e){return t.height-e.height}},Pt=class{constructor(t){f(this,"leftOp");f(this,"rightOp");f(this,"leftToRight");this.leftOp=t,this.rightOp=null,this.leftToRight=!0}},ut=class{constructor(t,e){f(this,"op1");f(this,"op2");this.op1=t,this.op2=e}};function Ae(n,t){return n.rightOp===null?t.rightOp===null?0:1:t.rightOp===null?-1:n.leftOp.pt.x-t.leftOp.pt.x}function Ce(n,t){return n.pt.y!==t.pt.y?n.pt.y>t.pt.y?-1:1:n.pt.x!==t.pt.x?n.pt.x<t.pt.x?-1:1:0}var ht=class{constructor(){f(this,"bot",{x:0,y:0});f(this,"top",{x:0,y:0});f(this,"curX",0);f(this,"dx",0);f(this,"windDx",0);f(this,"windCount",0);f(this,"windCount2",0);f(this,"outrec",null);f(this,"prevInAEL",null);f(this,"nextInAEL",null);f(this,"nextInSEL",null);f(this,"nextAtTop",null);f(this,"vertexTop",null);f(this,"localMin",null);f(this,"isLeftBound",!1);f(this,"joinWith",B.None)}},tt={addLocMin(n,t,e,i){if((n.flags&I.LocalMin)!==I.None)return;n.flags|=I.LocalMin;let s=new lt(n,t,e);i.push(s)},addPathsToVertexList(n,t,e,i,s){for(let r=0,o=n.length;r<o;r++){let l=n[r],h=null,u=null,c=null;for(let y=0,E=l.length;y<E;y++){let S=l[y];if(h===null)h=new W(S,I.None,null),u=h,c=S;else if(!(c.x===S.x&&c.y===S.y)){let v=new W(S,I.None,u);u.next=v,u=v,c=S}}if(u?.prev==null||(!e&&u.pt.x===h.pt.x&&u.pt.y===h.pt.y&&(u=u.prev),u.next=h,h.prev=u,s.push(h),!e&&h.next===h.prev))continue;let a;if(e){let y=h.next;for(;y!==h&&y.pt.y===h.pt.y;)y=y.next;a=y.pt.y<=h.pt.y,a?(h.flags=I.OpenStart,tt.addLocMin(h,t,!0,i)):h.flags=I.OpenStart|I.LocalMax}else{for(u=h.prev;u!==h&&u.pt.y===h.pt.y;)u=u.prev;if(u===h)continue;a=u.pt.y>h.pt.y}let d=a;u=h;let p=h.next;for(;p!==h;)p.pt.y>u.pt.y&&a?(u.flags|=I.LocalMax,a=!1):p.pt.y<u.pt.y&&!a&&(a=!0,tt.addLocMin(u,t,e,i)),u=p,p=p.next;e?(u.flags|=I.OpenEnd,a?u.flags|=I.LocalMax:tt.addLocMin(u,t,e,i)):a!==d&&(d?tt.addLocMin(u,t,!1,i):u.flags|=I.LocalMax)}}};var Lt=class n{constructor(){f(this,"cliptype",L.NoClip);f(this,"fillrule",w.EvenOdd);f(this,"actives",null);f(this,"sel",null);f(this,"horzLeft",0);f(this,"horzRight",0);f(this,"minimaList",[]);f(this,"intersectList",[]);f(this,"vertexList",[]);f(this,"attachedData",new Set);f(this,"outrecList",[]);f(this,"scanlineHeap",new Et);f(this,"scanlineArr",[]);f(this,"useScanlineArray",!1);f(this,"horzSegList",[]);f(this,"horzJoinList",[]);f(this,"currentLocMin",0);f(this,"nextLocMinY",0);f(this,"hasLocMin",!1);f(this,"currentBotY",0);f(this,"curXValidAtTop",!1);f(this,"topEdges",null);f(this,"selLo",[]);f(this,"selHi",[]);f(this,"selMaxX",[]);f(this,"selFirst",[]);f(this,"selOrder",[]);f(this,"isSortedMinimaList",!1);f(this,"hasOpenPaths",!1);f(this,"usingPolytree",!1);f(this,"succeeded",!1);f(this,"zCallbackInternal");f(this,"collectCrossingOps",!1);f(this,"crossingOps",[]);f(this,"sweepBands",[]);f(this,"inputVertices",[]);f(this,"inputTable",null);f(this,"inputSideScans",0);f(this,"pendingRegions",null);f(this,"preserveCollinear",!0);f(this,"reverseSolution",!1);f(this,"pipIndexThreshold",V.defaultThreshold);f(this,"climbSweepOwner",null);f(this,"climbChainEnd",null);f(this,"climbSweepChain",!1)}getZCallback(){}xyEqual(t,e){return t.x===e.x&&t.y===e.y}setZ(t,e,i){let s=this.zCallbackInternal;if(!s)return;let r={x:i.pt.x,y:i.pt.y,z:0};i.pt=r,n.getPolyType(t)===R.Subject?(this.xyEqual(r,t.bot)?r.z=t.bot.z??0:this.xyEqual(r,t.top)?r.z=t.top.z??0:this.xyEqual(r,e.bot)?r.z=e.bot.z??0:this.xyEqual(r,e.top)?r.z=e.top.z??0:r.z=0,s(t.bot,t.top,e.bot,e.top,r)):(this.xyEqual(r,e.bot)?r.z=e.bot.z??0:this.xyEqual(r,e.top)?r.z=e.top.z??0:this.xyEqual(r,t.bot)?r.z=t.bot.z??0:this.xyEqual(r,t.top)?r.z=t.top.z??0:r.z=0,s(e.bot,e.top,t.bot,t.top,r))}setCrossingZ(t,e,i){this.collectCrossingOps=!1;let s=this.crossingOps;if(s.length===0)return;let r=n.isOpen(e)?e:t,o=r===t?e:t;for(let l=0;l<s.length;l++)s[l].pt===i&&this.setZ(r,o,s[l]);s.length=0}static isOdd(t){return(t&1)!==0}static isHotEdge(t){return t.outrec!=null}static isOpen(t){return t.localMin.isOpen}static isOpenEnd(t){return t.localMin.isOpen&&n.isOpenEndVertex(t.vertexTop)}static isOpenEndVertex(t){return(t.flags&(I.OpenStart|I.OpenEnd))!==I.None}static getPrevHotEdge(t){let e=t.prevInAEL;for(;e!==null&&(e.localMin.isOpen||!n.isHotEdge(e));)e=e.prevInAEL;return e}static isFront(t){return t===t.outrec.frontEdge}static getDx(t,e){let i=e.y-t.y;return i!==0?(e.x-t.x)/i:e.x>t.x?Number.NEGATIVE_INFINITY:Number.POSITIVE_INFINITY}static topX(t,e){return e===t.top.y||t.top.x===t.bot.x?t.top.x:e===t.bot.y?t.bot.x:t.bot.x+x.roundToEven(t.dx*(e-t.bot.y))}static isHorizontal(t){return t.dx===Number.NEGATIVE_INFINITY||t.dx===Number.POSITIVE_INFINITY}static isHeadingRightHorz(t){return t.dx===Number.NEGATIVE_INFINITY}static isHeadingLeftHorz(t){return t.dx===Number.POSITIVE_INFINITY}static getPolyType(t){return t.localMin.polytype}static isSamePolyType(t,e){return t.localMin.polytype===e.localMin.polytype}static setDx(t){t.dx=n.getDx(t.bot,t.top)}static nextVertex(t){return t.windDx>0?t.vertexTop.next:t.vertexTop.prev}static prevPrevVertex(t){return t.windDx>0?t.vertexTop.prev.prev:t.vertexTop.next.next}static isMaximaVertex(t){return(t.flags&I.LocalMax)!==I.None}static isMaximaEdge(t){return(t.vertexTop.flags&I.LocalMax)!==I.None}static getMaximaPair(t){let e=t.nextInAEL;for(;e!==null;){if(e.vertexTop===t.vertexTop)return e;e=e.nextInAEL}return null}boundingBoxesOverlap(t,e,i,s){let r=t.x<e.x?t.x:e.x;if((i.x>s.x?i.x:s.x)<r)return!1;let l=t.x>e.x?t.x:e.x,h=i.x<s.x?i.x:s.x;if(l<h)return!1;let u=t.y<e.y?t.y:e.y;if((i.y>s.y?i.y:s.y)<u)return!1;let a=t.y>e.y?t.y:e.y,d=i.y<s.y?i.y:s.y;return a>=d}clearSolutionOnly(){for(;this.actives!==null;)this.deleteFromAEL(this.actives);this.scanlineHeap.clear(),this.scanlineArr.length=0,this.disposeIntersectNodes(),this.outrecList.length=0,this.horzSegList.length=0,this.horzJoinList.length=0,this.collectCrossingOps=!1,this.crossingOps.length=0,this.sweepBands.length=0,this.inputVertices.length=0,this.inputTable=null,this.inputSideScans=0,this.pendingRegions=null,this.topEdges=null,this.selFirst.length=0,this.selOrder.length=0}clear(){this.clearSolutionOnly(),this.minimaList.length=0,this.vertexList.length=0,this.attachedData.clear(),this.currentLocMin=0,this.isSortedMinimaList=!1,this.hasOpenPaths=!1}reset(){this.isSortedMinimaList||(this.minimaList.sort((t,e)=>e.vertex.pt.y-t.vertex.pt.y||t.vertex.pt.x-e.vertex.pt.x),this.isSortedMinimaList=!0),this.scanlineHeap.clear(),this.scanlineArr.length=0,this.useScanlineArray=this.minimaList.length<=16,this.currentBotY=0,this.currentLocMin=0,this.hasLocMin=this.minimaList.length>0,this.nextLocMinY=this.hasLocMin?this.minimaList[0].vertex.pt.y:0,this.actives=null,this.sel=null,this.curXValidAtTop=!1,this.succeeded=!0}upgradeScanlineStructureFromArray(){let t=this.scanlineArr;for(let e=0,i=t.length;e<i;e++){let s=t[e];this.scanlineHeap.push(s)}t.length=0,this.useScanlineArray=!1}insertScanline(t){if(this.useScanlineArray){let e=this.scanlineArr;for(let i=0,s=e.length;i<s;i++)if(e[i]===t)return;e.push(t),e.length>64&&this.upgradeScanlineStructureFromArray();return}this.scanlineHeap.push(t)}popScanline(){let t=this.hasLocMin,e=this.nextLocMinY;if(this.useScanlineArray){let s=this.scanlineArr,r=s.length;if(r===0)return t?e:null;let o=0,l=s[0];for(let h=1;h<r;h++){let u=s[h];u>l&&(l=u,o=h)}return t&&e>l?e:(s[o]=s[r-1],s.pop(),l)}let i=this.scanlineHeap.peek();if(i===null)return t?e:null;if(t&&e>i)return e;for(this.scanlineHeap.pop();this.scanlineHeap.peek()===i;)this.scanlineHeap.pop();return i}hasLocMinAtY(t){return this.hasLocMin&&this.nextLocMinY===t}popLocalMinima(){let t=this.minimaList[this.currentLocMin++];return this.hasLocMin=this.currentLocMin<this.minimaList.length,this.nextLocMinY=this.hasLocMin?this.minimaList[this.currentLocMin].vertex.pt.y:0,t}addPath(t,e,i=!1){let s=[t];this.addPaths(s,e,i)}addPaths(t,e,i=!1){i&&(this.hasOpenPaths=!0),this.isSortedMinimaList=!1,tt.addPathsToVertexList(t,e,i,this.minimaList,this.vertexList)}addReuseableData(t){if(t.minimaList.length===0)return;this.isSortedMinimaList=!1;let e=this.attachedData.has(t)?n.copyVertices(t.vertexList):null;this.attachedData.add(t);for(let i of t.minimaList){let s=e===null?i.vertex:e.get(i.vertex);this.minimaList.push(new lt(s,i.polytype,i.isOpen)),i.isOpen&&(this.hasOpenPaths=!0)}}static copyVertices(t){let e=new Map;for(let i of t){let s=new W(i.pt,i.flags,null);e.set(i,s);let r=s;for(let o=i.next;o!==i;o=o.next){let l=new W(o.pt,o.flags,r);e.set(o,l),r.next=l,r=l}r.next=s,s.prev=r}return e}deleteFromAEL(t){let e=t.prevInAEL,i=t.nextInAEL;e===null&&i===null&&t!==this.actives||(e!==null?e.nextInAEL=i:this.actives=i,i!==null&&(i.prevInAEL=e))}getBounds(){let t={left:Number.MAX_SAFE_INTEGER,top:Number.MAX_SAFE_INTEGER,right:Number.MIN_SAFE_INTEGER,bottom:Number.MIN_SAFE_INTEGER};for(let e of this.vertexList){let i=e;do i.pt.x<t.left&&(t.left=i.pt.x),i.pt.x>t.right&&(t.right=i.pt.x),i.pt.y<t.top&&(t.top=i.pt.y),i.pt.y>t.bottom&&(t.bottom=i.pt.y),i=i.next;while(i!==e)}return J.isEmpty(t)?{left:0,top:0,right:0,bottom:0}:t}executeInternal(t,e){if(t===L.NoClip){this.succeeded=!0;return}this.zCallbackInternal=this.getZCallback(),this.fillrule=e,this.cliptype=t,this.reset();let i=this.popScanline();if(i!==null){for(;this.succeeded;){this.insertLocalMinimaIntoAEL(i);let s;for(;(s=this.popHorz())!==null;)this.doHorizontal(s);this.horzSegList.length>0&&(this.convertHorzSegsToJoins(),this.horzSegList.length=0),this.currentBotY=i;let r=this.popScanline();if(r===null)break;for(i=r,this.doIntersections(i),this.doTopOfScanbeam(i);(s=this.popHorz())!==null;)this.doHorizontal(s)}this.succeeded&&this.processHorzJoins()}}insertLocalMinimaIntoAEL(t){let e=null;for(;this.hasLocMinAtY(t);){let i=this.popLocalMinima(),s;(i.vertex.flags&I.OpenStart)!==I.None?s=null:(s=new ht,s.bot=i.vertex.pt,s.curX=i.vertex.pt.x,s.windDx=-1,s.vertexTop=i.vertex.prev,s.top=i.vertex.prev.pt,s.outrec=null,s.localMin=i,n.setDx(s));let r;if((i.vertex.flags&I.OpenEnd)!==I.None?r=null:(r=new ht,r.bot=i.vertex.pt,r.curX=i.vertex.pt.x,r.windDx=1,r.vertexTop=i.vertex.next,r.top=i.vertex.next.pt,r.outrec=null,r.localMin=i,n.setDx(r)),s!==null&&r!==null){if(n.isHorizontal(s)){if(n.isHeadingRightHorz(s)){let l=s;s=r,r=l}}else if(n.isHorizontal(r)){if(n.isHeadingLeftHorz(r)){let l=s;s=r,r=l}}else if(s.dx<r.dx){let l=s;s=r,r=l}}else s===null&&(s=r,r=null);let o;if(s.isLeftBound=!0,this.insertLeftEdge(s,e),e=s,this.hasOpenPaths?n.isOpen(s)?(this.setWindCountForOpenPathEdge(s),o=this.isContributingOpen(s)):(this.setWindCountForClosedPathEdge(s),o=this.isContributingClosed(s)):(this.setWindCountForClosedPathEdge(s),o=this.isContributingClosed(s)),r!==null){for(r.windCount=s.windCount,r.windCount2=s.windCount2,this.insertRightEdge(s,r),o&&(this.addLocalMinPoly(s,r,s.bot,!0),n.isHorizontal(s)||this.checkJoinLeft(s,s.bot));r.nextInAEL!==null&&this.isValidAelOrder(r.nextInAEL,r);)this.intersectEdges(r,r.nextInAEL,r.bot),this.swapPositionsInAEL(r,r.nextInAEL);n.isHorizontal(r)?this.pushHorz(r):(this.checkJoinRight(r,r.bot),this.insertScanline(r.top.y))}else o&&this.hasOpenPaths&&this.startOpenPath(s,s.bot);n.isHorizontal(s)?this.pushHorz(s):this.insertScanline(s.top.y)}}pushHorz(t){t.nextInSEL=this.sel,this.sel=t}popHorz(){let t=this.sel;return t===null?null:(this.sel=this.sel.nextInSEL,t)}doHorizontal(t){if(!this.hasOpenPaths){this.doHorizontalClosed(t);return}let e=n.isOpen(t),i=t.bot.y,s=this.zCallbackInternal!==void 0,r=e?this.getCurrYMaximaVertexOpen(t):this.getCurrYMaximaVertex(t),o=this.resetHorzDirection(t,r),l=this.horzLeft,h=this.horzRight;if(n.isHotEdge(t)){let u=this.addOutPt(t,t.bot.z===void 0?{x:t.curX,y:i}:{x:t.curX,y:i,z:t.bot.z});this.addToHorzSegList(u)}for(;;){let u=o?t.nextInAEL:t.prevInAEL;for(;u!==null;){if(u.vertexTop===r){if(n.isHotEdge(t)&&this.isJoined(u)&&this.split(u,u.top),n.isHotEdge(t)){for(;t.vertexTop!==r;)this.addOutPt(t,t.top),this.updateEdgeIntoAEL(t);o?this.addLocalMaxPoly(t,u,t.top):this.addLocalMaxPoly(u,t,t.top)}this.deleteFromAEL(u),this.deleteFromAEL(t);return}if(r!==t.vertexTop||n.isOpenEnd(t)){if(o&&u.curX>h||!o&&u.curX<l)break;if(u.curX===t.top.x&&!n.isHorizontal(u)){let a=n.nextVertex(t).pt;if(n.isOpen(u)&&!n.isSamePolyType(u,t)&&!n.isHotEdge(u)){if(o&&n.topX(u,a.y)>a.x||!o&&n.topX(u,a.y)<a.x)break}else if(o&&n.topX(u,a.y)>=a.x||!o&&n.topX(u,a.y)<=a.x)break}}let c={x:u.curX,y:i};s&&(this.collectCrossingOps=!0),o?(this.intersectEdges(t,u,c),this.swapPositionsInAEL(t,u),this.checkJoinLeft(u,c),s&&this.setCrossingZ(t,u,c),t.curX=u.curX,u=t.nextInAEL):(this.intersectEdges(u,t,c),this.swapPositionsInAEL(u,t),this.checkJoinRight(u,c),s&&this.setCrossingZ(u,t,c),t.curX=u.curX,u=t.prevInAEL),n.isHotEdge(t)&&this.addToHorzSegList(this.getLastOp(t))}if(e&&n.isOpenEnd(t)){n.isHotEdge(t)&&(this.addOutPt(t,t.top),n.isFront(t)?t.outrec.frontEdge=null:t.outrec.backEdge=null,t.outrec=null),this.deleteFromAEL(t);return}if(n.nextVertex(t).pt.y!==t.top.y)break;n.isHotEdge(t)&&this.addOutPt(t,t.top),this.updateEdgeIntoAEL(t),o=this.resetHorzDirection(t,r),l=this.horzLeft,h=this.horzRight}if(n.isHotEdge(t)){let u=this.addOutPt(t,t.top);this.addToHorzSegList(u)}this.updateEdgeIntoAEL(t)}doHorizontalClosed(t){let e=t.bot.y,i=this.zCallbackInternal!==void 0,s=this.getCurrYMaximaVertex(t),r=this.resetHorzDirection(t,s),o=this.horzLeft,l=this.horzRight;if(n.isHotEdge(t)){let h=this.addOutPt(t,t.bot.z===void 0?{x:t.curX,y:e}:{x:t.curX,y:e,z:t.bot.z});this.addToHorzSegList(h)}for(;;){let h=r?t.nextInAEL:t.prevInAEL;for(;h!==null;){if(h.vertexTop===s){if(n.isHotEdge(t)&&this.isJoined(h)&&this.split(h,h.top),n.isHotEdge(t)){for(;t.vertexTop!==s;)this.addOutPt(t,t.top),this.updateEdgeIntoAEL(t);r?this.addLocalMaxPoly(t,h,t.top):this.addLocalMaxPoly(h,t,t.top)}this.deleteFromAEL(h),this.deleteFromAEL(t);return}if(s!==t.vertexTop){if(r&&h.curX>l||!r&&h.curX<o)break;if(h.curX===t.top.x&&!n.isHorizontal(h)){let c=n.nextVertex(t).pt,a=n.topX(h,c.y);if(r&&a>=c.x||!r&&a<=c.x)break}}let u={x:h.curX,y:e};i&&(this.collectCrossingOps=!0),r?(this.intersectEdges(t,h,u),this.swapPositionsInAEL(t,h),this.checkJoinLeft(h,u),i&&this.setCrossingZ(t,h,u),t.curX=h.curX,h=t.nextInAEL):(this.intersectEdges(h,t,u),this.swapPositionsInAEL(h,t),this.checkJoinRight(h,u),i&&this.setCrossingZ(h,t,u),t.curX=h.curX,h=t.prevInAEL),n.isHotEdge(t)&&this.addToHorzSegList(this.getLastOp(t))}if(n.nextVertex(t).pt.y!==t.top.y)break;n.isHotEdge(t)&&this.addOutPt(t,t.top),this.updateEdgeIntoAEL(t),r=this.resetHorzDirection(t,s),o=this.horzLeft,l=this.horzRight}if(n.isHotEdge(t)){let h=this.addOutPt(t,t.top);this.addToHorzSegList(h)}this.updateEdgeIntoAEL(t)}convertHorzSegsToJoins(){let t=this.horzSegList,e=0;for(let s=0,r=t.length;s<r;s++){let o=t[s];this.updateHorzSegment(o)&&(t[e++]=o)}if(e<2)return;t.length=e,this.horzSegList.sort(Ae);let i=!0;for(let s=0;s<e-1;s++){let r=this.horzSegList[s];for(let o=s+1;o<e;o++){let l=this.horzSegList[o];if(l.leftOp.pt.x>=r.rightOp.pt.x){if(i)break;continue}if(l.leftToRight===r.leftToRight||l.rightOp.pt.x<=r.leftOp.pt.x)continue;let h=l.leftOp.pt.x,u=r.leftOp.pt.y;if(r.leftToRight){for(;r.leftOp.next.pt.y===u&&r.leftOp.next.pt.x<=l.leftOp.pt.x;)r.leftOp=r.leftOp.next;for(;l.leftOp.prev.pt.y===u&&l.leftOp.prev.pt.x<=r.leftOp.pt.x;)l.leftOp=l.leftOp.prev;let c=new ut(this.duplicateOp(r.leftOp,!0),this.duplicateOp(l.leftOp,!1));this.horzJoinList.push(c)}else{for(;r.leftOp.prev.pt.y===u&&r.leftOp.prev.pt.x<=l.leftOp.pt.x;)r.leftOp=r.leftOp.prev;for(;l.leftOp.next.pt.y===u&&l.leftOp.next.pt.x<=r.leftOp.pt.x;)l.leftOp=l.leftOp.next;let c=new ut(this.duplicateOp(l.leftOp,!0),this.duplicateOp(r.leftOp,!1));this.horzJoinList.push(c)}i=i&&l.leftOp.pt.x===h}}}updateHorzSegment(t){let e=t.leftOp,i=this.getRealOutRec(e.outrec),s=i.frontEdge!==null,r=e.pt.y,o=e,l=e;if(s){let u=i.pts,c=u.next;for(;o!==c&&o.prev.pt.y===r;)o=o.prev;for(;l!==u&&l.next.pt.y===r;)l=l.next}else{for(;o.prev!==l&&o.prev.pt.y===r;)o=o.prev;for(;l.next!==o&&l.next.pt.y===r;)l=l.next}let h=this.setHorzSegHeadingForward(t,o,l)&&t.leftOp.horz===null;return h?t.leftOp.horz=t:t.rightOp=null,h}setHorzSegHeadingForward(t,e,i){return e.pt.x===i.pt.x?!1:(e.pt.x<i.pt.x?(t.leftOp=e,t.rightOp=i,t.leftToRight=!0):(t.leftOp=i,t.rightOp=e,t.leftToRight=!1),!0)}duplicateOp(t,e){let i=new z(t.pt,t.outrec);return e?(i.next=t.next,i.next.prev=i,i.prev=t,t.next=i):(i.prev=t.prev,i.prev.next=i,i.next=t,t.prev=i),i}getRealOutRec(t){for(;t!==null&&t.pts===null;)t=t.owner;return t}doIntersections(t){this.buildIntersectList(t)&&(this.processIntersectList(),this.disposeIntersectNodes())}doTopOfScanbeam(t){if(this.curXValidAtTop){this.curXValidAtTop=!1;for(let i=this.topEdges;i!==null;i=i.nextAtTop)(i.prevInAEL!==null?i.prevInAEL.nextInAEL!==i:this.actives!==i)||(n.isMaximaEdge(i)?this.doMaxima(i):this.doIntermediateVertex(i));return}let e=this.actives;for(;e!==null;){if(e.top.y===t)if(e.curX=e.top.x,n.isMaximaEdge(e)){e=this.doMaxima(e);continue}else this.doIntermediateVertex(e);else e.curX=n.topX(e,t);e=e.nextInAEL}}doIntermediateVertex(t){n.isHotEdge(t)&&this.addOutPt(t,t.top),this.updateEdgeIntoAEL(t),n.isHorizontal(t)&&this.pushHorz(t)}processHorzJoins(){let t=null;for(let e of this.horzJoinList){let i=this.getRealOutRec(e.op1.outrec),s=this.getRealOutRec(e.op2.outrec),r=e.op1.next,o=e.op2.prev;if(e.op1.next=e.op2,e.op2.prev=e.op1,r.prev=o,o.next=r,i===s){i.isSweepRing=!1;let l=this.newOutRec();l.hasRoundedPt=i.hasRoundedPt,l.pts=r;let h=null;this.usingPolytree&&i===t?h=this.fixOutRecPtsGetBounds(l):this.fixOutRecPts(l),i.pts.outrec===l&&(i.pts=e.op1,i.pts.outrec=i),this.usingPolytree?(this.path1InsidePath2(i.pts,l.pts,void 0,null,h)?([l.pts,i.pts]=[i.pts,l.pts],this.fixOutRecPts(i),this.fixOutRecPts(l),l.owner=i):this.path1InsidePath2(l.pts,i.pts)?l.owner=i:l.owner=i.owner,i.splits===null&&(i.splits=[]),i.splits.push(l.idx),t=l):l.owner=i}else(!s.isSweepRing||i.isSweepOuter!==s.isSweepOuter)&&(i.isSweepRing=!1),s.isSweepRing=!1,s.pts=null,s.hasRoundedPt&&(i.hasRoundedPt=!0),this.usingPolytree?(this.setOwner(s,i),this.moveSplits(s,i)):s.owner=i}}fixOutRecPts(t){let e=t.pts;do e.outrec=t,e=e.next;while(e!==t.pts)}fixOutRecPtsGetBounds(t){let e=t.pts,i=e.pt.x,s=e.pt.y,r=i,o=s;do{e.outrec=t;let l=e.pt.x,h=e.pt.y;l<i?i=l:l>r&&(r=l),h<s?s=h:h>o&&(o=h),e=e.next}while(e!==t.pts);return{left:i,top:s,right:r,bottom:o}}path1InsidePath2(t,e,i,s=null,r=null){let o=g.IsOn,l=t;do{let u=l.pt;switch(s!==null?s.pointInPolygon(u):r!==null&&(u.x<r.left||u.x>r.right||u.y<r.top||u.y>r.bottom)?g.IsOutside:this.pointInOpPolygon(u,e)){case g.IsOutside:if(o===g.IsOutside)return!1;o=g.IsOutside;break;case g.IsInside:if(o===g.IsInside)return!0;o=g.IsInside;break;default:break}l=l.next}while(l!==t);let h=i!==void 0?this.ownerCleanPath(i):this.getCleanPath(e);return x.path2ContainsPath1(this.getCleanPath(t),h)}ownerCleanPath(t){let e=t.cleanPath;return e===null&&(e=this.getCleanPath(t.pts),t.cleanPath=e),e}path1InsideOwner(t,e){if(e.path.length<=this.pipIndexThreshold)return this.path1InsidePath2(t,e.pts,e);let i=e.pipIndex;return i===null&&(i=new V,i.buildFromRing(e.pts),e.pipIndex=i),this.path1InsidePath2(t,e.pts,e,i.empty?null:i)}pointInOpPolygon(t,e){if(e===e.next||e.prev===e.next)return g.IsOutside;let i=e;do{if(e.pt.y!==t.y)break;e=e.next}while(e!==i);if(e.pt.y===t.y)return g.IsOutside;let s=e.pt.y<t.y,r=s,o=0;for(i=e.next;i!==e;){if(s)for(;i!==e&&i.pt.y<t.y;)i=i.next;else for(;i!==e&&i.pt.y>t.y;)i=i.next;if(i===e)break;if(i.pt.y===t.y){if(i.pt.x===t.x||i.pt.y===i.prev.pt.y&&t.x<i.prev.pt.x!=t.x<i.pt.x)return g.IsOn;if(i=i.next,i===e)break;continue}if(i.pt.x<=t.x||i.prev.pt.x<=t.x)if(i.prev.pt.x<t.x&&i.pt.x<t.x)o=1-o;else{let l=x.crossProductSign(i.prev.pt,i.pt,t);if(l===0)return g.IsOn;l<0===s&&(o=1-o)}s=!s,i=i.next}if(s===r)return o===0?g.IsOutside:g.IsInside;{let l=x.crossProductSign(i.prev.pt,i.pt,t);if(l===0)return g.IsOn;l<0===s&&(o=1-o)}return o===0?g.IsOutside:g.IsInside}getCleanPath(t){let e=[],i=t;for(;i.next!==t&&(i.pt.x===i.next.pt.x&&i.pt.x===i.prev.pt.x||i.pt.y===i.next.pt.y&&i.pt.y===i.prev.pt.y);)i=i.next;e.push(i.pt);let s=i;for(i=i.next;i!==t;)(i.pt.x!==i.next.pt.x||i.pt.x!==s.pt.x)&&(i.pt.y!==i.next.pt.y||i.pt.y!==s.pt.y)&&(e.push(i.pt),s=i),i=i.next;return e}moveSplits(t,e){if(t.splits!==null){e.splits===null&&(e.splits=[]);for(let i of t.splits)i!==e.idx&&e.splits.push(i);t.splits=null}}buildIntersectList(t){if(this.actives?.nextInAEL===null)return!1;if(!this.adjustCurrXAndFindSelWindows(t))return this.curXValidAtTop=!0,!1;let e=this.selLo,i=this.selHi,s=this.selFirst,r=this.selOrder,o=e.length;for(let l=r.length,h=i[o-1];l<h;l++)r.push(s[0]);for(let l=0;l<o;l++){let h=s[l];for(let u=e[l],c=i[l];u<c;u++,h=h.nextInAEL)r[u]=h}for(let l=1;o>0;l*=2){let h=l*2,u=0;for(let c=0;c<o;c++){let a=e[c],d=i[c],p=Math.floor(a/h)*h+l;for(p<=a&&(p+=h);p<d;p+=h)this.mergeSelRange(p-l>a?p-l:a,p,p+l<d?p+l:d,t);Math.floor(a/h)!==Math.floor((d-1)/h)&&(e[u]=a,i[u++]=d)}o=u}return this.intersectList.length>0}mergeSelRange(t,e,i,s){let r=this.selOrder;if(!(r[e-1].curX<=r[e].curX))for(;t<e&&e<i;){let o=r[e];if(o.curX<r[t].curX){for(let l=e;l>t;l--)this.addNewIntersectNode(r[l-1],o,s),r[l]=r[l-1];r[t]=o,e++}t++}}addToSelWindow(t,e,i){let s=this.selLo,r=this.selHi,o=this.selMaxX,l=this.selFirst,h=t.curX,u=e,c=t;for(;;){let a=s.length-1,d=a<0?0:r[a];for(let p=c.prevInAEL;u>d&&p.curX>h;p=p.prevInAEL)c=p,u--;if(u>d||a<0||o[a]<=h)break;u=s[a],c=l[a],s.pop(),r.pop(),o.pop(),l.pop()}s.push(u),r.push(e+1),o.push(i),l.push(c)}processIntersectList(){this.intersectList.sort(Ce);let t=this.zCallbackInternal!==void 0;for(let e=0;e<this.intersectList.length;++e){if(!this.edgesAdjacentInAEL(this.intersectList[e])){let s=e+1;for(;!this.edgesAdjacentInAEL(this.intersectList[s]);)s++;[this.intersectList[s],this.intersectList[e]]=[this.intersectList[e],this.intersectList[s]]}let i=this.intersectList[e];t&&(this.collectCrossingOps=!0),this.intersectEdges(i.edge1,i.edge2,i.pt),this.swapPositionsInAEL(i.edge1,i.edge2),i.edge1.curX=i.pt.x,i.edge2.curX=i.pt.x,this.checkJoinLeft(i.edge2,i.pt,!0),this.checkJoinRight(i.edge1,i.pt,!0),t&&this.setCrossingZ(i.edge1,i.edge2,i.pt)}}edgesAdjacentInAEL(t){return t.edge1.nextInAEL===t.edge2||t.edge1.prevInAEL===t.edge2}adjustCurrXAndFindSelWindows(t){this.selLo.length=0,this.selHi.length=0,this.selMaxX.length=0,this.selFirst.length=0;let e=this.actives,i=null;this.topEdges=null;let s=Number.NEGATIVE_INFINITY,r=0;for(;e!==null;){let o;t===e.top.y?(o=e.top.x,e.nextAtTop=null,i===null?this.topEdges=e:i.nextAtTop=e,i=e):o=e.bot.x+x.roundToEven(e.dx*(t-e.bot.y)),e.curX=o,o<s?this.addToSelWindow(e,r,s):s=o,e=e.nextInAEL,r++}return this.selLo.length>0}doMaxima(t){let e=t.prevInAEL,i=t.nextInAEL;if(n.isOpenEnd(t))return n.isHotEdge(t)&&this.addOutPt(t,t.top),n.isHorizontal(t)||(n.isHotEdge(t)&&(n.isFront(t)?t.outrec.frontEdge=null:t.outrec.backEdge=null,t.outrec=null),this.deleteFromAEL(t)),i;let s=n.getMaximaPair(t);if(s===null)return i;for(this.isJoined(t)&&this.split(t,t.top),this.isJoined(s)&&this.split(s,s.top);i!==s;)this.intersectEdges(t,i,t.top),this.swapPositionsInAEL(t,i),i=t.nextInAEL;return n.isOpen(t)?(n.isHotEdge(t)&&this.addLocalMaxPoly(t,s,t.top),this.deleteFromAEL(s),this.deleteFromAEL(t),e!==null?e.nextInAEL:this.actives):(n.isHotEdge(t)&&this.addLocalMaxPoly(t,s,t.top),this.deleteFromAEL(t),this.deleteFromAEL(s),e!==null?e.nextInAEL:this.actives)}updateEdgeIntoAEL(t){if(t.bot=t.top,t.vertexTop=n.nextVertex(t),t.top=t.vertexTop.pt,t.curX=t.bot.x,n.setDx(t),this.isJoined(t)&&this.split(t,t.bot),n.isHorizontal(t)){this.hasOpenPaths?n.isOpen(t)||this.trimHorz(t,this.preserveCollinear):this.trimHorz(t,this.preserveCollinear);return}this.insertScanline(t.top.y);let e=t.bot,i=t.prevInAEL;for(;i!==null&&i.bot.x===e.x&&i.bot.y===e.y&&!n.isHorizontal(i)&&x.crossProductSign(i.top,e,t.top)>0;)this.intersectEdges(i,t,e),this.swapPositionsInAEL(i,t),i=t.prevInAEL;let s=t.nextInAEL;for(;s!==null&&s.bot.x===e.x&&s.bot.y===e.y&&!n.isHorizontal(s)&&x.crossProductSign(s.top,e,t.top)<0;)this.intersectEdges(t,s,e),this.swapPositionsInAEL(t,s),s=t.nextInAEL;this.checkJoinLeft(t,t.bot),this.checkJoinRight(t,t.bot,!0)}trimHorz(t,e){let i=!1,s=n.nextVertex(t).pt;for(;s.y===t.top.y&&!(e&&s.x<t.top.x!=t.bot.x<t.top.x||(t.vertexTop=n.nextVertex(t),t.top=s,i=!0,n.isMaximaVertex(t.vertexTop)));)s=n.nextVertex(t).pt;i&&n.setDx(t)}addToHorzSegList(t){t.outrec.isOpen||this.horzSegList.push(new Pt(t))}addNewIntersectNode(t,e,i){let s=x.getLineIntersectPt(t.bot,t.top,e.bot,e.top);if(s===null&&(s={x:t.curX,y:i}),s.y>this.currentBotY||s.y<i){let o=Math.abs(t.dx),l=Math.abs(e.dx);if(o>100||l>100){let h=o>l?t:e,u=this.currentBotY;s=x.getClosestPtOnSegment(s,{x:n.topX(h,u),y:u},{x:n.topX(h,i),y:i}),s.y<i?s.y=i:s.y>u&&(s.y=u)}else s.y<i?s.y=i:s.y=this.currentBotY,o<l?s.x=n.topX(t,s.y):s.x=n.topX(e,s.y)}let r=Oe(s,t,e);this.intersectList.push(r)}getCurrYMaximaVertexOpen(t){let e=t.vertexTop;if(t.windDx>0)for(;e.next.pt.y===e.pt.y&&(e.flags&(I.OpenEnd|I.LocalMax))===I.None;)e=e.next;else for(;e.prev.pt.y===e.pt.y&&(e.flags&(I.OpenEnd|I.LocalMax))===I.None;)e=e.prev;return n.isMaximaVertex(e)||(e=null),e}getCurrYMaximaVertex(t){let e=t.vertexTop;if(t.windDx>0)for(;e.next.pt.y===e.pt.y;)e=e.next;else for(;e.prev.pt.y===e.pt.y;)e=e.prev;return n.isMaximaVertex(e)||(e=null),e}resetHorzDirection(t,e){if(t.bot.x===t.top.x){this.horzLeft=t.curX,this.horzRight=t.curX;let i=t.nextInAEL;for(;i!==null&&i.vertexTop!==e;)i=i.nextInAEL;return i!==null}return t.curX<t.top.x?(this.horzLeft=t.curX,this.horzRight=t.top.x,!0):(this.horzLeft=t.top.x,this.horzRight=t.curX,!1)}getLastOp(t){let e=t.outrec;return t===e.frontEdge?e.pts:e.pts.next}insertLeftEdge(t,e){if(this.actives===null)t.prevInAEL=null,t.nextInAEL=null,this.actives=t;else if(!this.isValidAelOrder(this.actives,t))t.prevInAEL=null,t.nextInAEL=this.actives,this.actives.prevInAEL=t,this.actives=t;else{let i=this.actives;for(e!==null&&e.curX<t.curX&&(e.prevInAEL===null||e.prevInAEL.curX<t.curX)&&(i=e);i.nextInAEL!==null&&this.isValidAelOrder(i.nextInAEL,t);)i=i.nextInAEL;i.joinWith===B.Right&&(i=i.nextInAEL),t.nextInAEL=i.nextInAEL,i.nextInAEL!==null&&(i.nextInAEL.prevInAEL=t),t.prevInAEL=i,i.nextInAEL=t}}insertRightEdge(t,e){e.nextInAEL=t.nextInAEL,t.nextInAEL!==null&&(t.nextInAEL.prevInAEL=e),e.prevInAEL=t,t.nextInAEL=e}setWindCountForOpenPathEdge(t){let e=this.actives;if(this.fillrule===w.EvenOdd){let i=0,s=0;for(;e!==t;)n.getPolyType(e)===R.Clip?s++:n.isOpen(e)||i++,e=e.nextInAEL;t.windCount=n.isOdd(i)?1:0,t.windCount2=n.isOdd(s)?1:0}else for(;e!==t;)n.getPolyType(e)===R.Clip?t.windCount2+=e.windDx:n.isOpen(e)||(t.windCount+=e.windDx),e=e.nextInAEL}setWindCountForClosedPathEdge(t){let e=t.prevInAEL,i=n.getPolyType(t);if(!this.hasOpenPaths){for(;e!==null&&n.getPolyType(e)!==i;)e=e.prevInAEL;if(e===null?(t.windCount=t.windDx,e=this.actives):this.fillrule===w.EvenOdd?(t.windCount=t.windDx,t.windCount2=e.windCount2,e=e.nextInAEL):(e.windCount*e.windDx<0?Math.abs(e.windCount)>1?e.windDx*t.windDx<0?t.windCount=e.windCount:t.windCount=e.windCount+t.windDx:t.windCount=t.windDx:e.windDx*t.windDx<0?t.windCount=e.windCount:t.windCount=e.windCount+t.windDx,t.windCount2=e.windCount2,e=e.nextInAEL),this.fillrule===w.EvenOdd)for(;e!==t;)n.getPolyType(e)!==i&&(t.windCount2=t.windCount2===0?1:0),e=e.nextInAEL;else for(;e!==t;)n.getPolyType(e)!==i&&(t.windCount2+=e.windDx),e=e.nextInAEL;return}for(;e!==null&&(n.getPolyType(e)!==i||n.isOpen(e));)e=e.prevInAEL;if(e===null?(t.windCount=t.windDx,e=this.actives):this.fillrule===w.EvenOdd?(t.windCount=t.windDx,t.windCount2=e.windCount2,e=e.nextInAEL):(e.windCount*e.windDx<0?Math.abs(e.windCount)>1?e.windDx*t.windDx<0?t.windCount=e.windCount:t.windCount=e.windCount+t.windDx:t.windCount=n.isOpen(t)?1:t.windDx:e.windDx*t.windDx<0?t.windCount=e.windCount:t.windCount=e.windCount+t.windDx,t.windCount2=e.windCount2,e=e.nextInAEL),this.fillrule===w.EvenOdd)for(;e!==t;)n.getPolyType(e)!==i&&!n.isOpen(e)&&(t.windCount2=t.windCount2===0?1:0),e=e.nextInAEL;else for(;e!==t;)n.getPolyType(e)!==i&&!n.isOpen(e)&&(t.windCount2+=e.windDx),e=e.nextInAEL}isContributingOpen(t){let e,i;switch(this.fillrule){case w.Positive:i=t.windCount>0,e=t.windCount2>0;break;case w.Negative:i=t.windCount<0,e=t.windCount2<0;break;default:i=t.windCount!==0,e=t.windCount2!==0;break}switch(this.cliptype){case L.Intersection:return e;case L.Union:return!i&&!e;default:return!e}}isContributingClosed(t){switch(this.fillrule){case w.Positive:if(t.windCount!==1)return!1;break;case w.Negative:if(t.windCount!==-1)return!1;break;case w.NonZero:if(Math.abs(t.windCount)!==1)return!1;break}switch(this.cliptype){case L.Intersection:return this.fillrule===w.Positive?t.windCount2>0:this.fillrule===w.Negative?t.windCount2<0:t.windCount2!==0;case L.Union:return this.fillrule===w.Positive?t.windCount2<=0:this.fillrule===w.Negative?t.windCount2>=0:t.windCount2===0;case L.Difference:{let e=this.fillrule===w.Positive?t.windCount2<=0:this.fillrule===w.Negative?t.windCount2>=0:t.windCount2===0;return n.getPolyType(t)===R.Subject?e:!e}case L.Xor:return!0;default:return!1}}addLocalMinPoly(t,e,i,s=!1){let r=this.newOutRec();if(t.outrec=r,e.outrec=r,n.isOpen(t))r.owner=null,r.isOpen=!0,t.windDx>0?this.setSides(r,t,e):this.setSides(r,e,t);else{r.isOpen=!1;let l=n.getPrevHotEdge(t);l!==null?(this.usingPolytree&&this.setOwner(r,l.outrec,!0),r.owner=l.outrec,this.outrecIsAscending(l)===s?this.setSides(r,e,t):this.setSides(r,t,e)):(r.owner=null,s?this.setSides(r,t,e):this.setSides(r,e,t))}let o=new z(i,r);return r.pts=o,o}outrecIsAscending(t){return t===t.outrec.frontEdge}newOutRec(){let t=new St;return t.idx=this.outrecList.length,this.outrecList.push(t),t}startOpenPath(t,e){let i=this.newOutRec();i.isOpen=!0,t.windDx>0?(i.frontEdge=t,i.backEdge=null):(i.frontEdge=null,i.backEdge=t),t.outrec=i;let s=new z(e,i);return i.pts=s,s}checkJoinLeft(t,e,i=!1){let s=t.prevInAEL;s!==null&&(!i&&t.curX!==s.curX||!n.isHotEdge(t)||!n.isHotEdge(s)||n.isHorizontal(t)||n.isHorizontal(s)||n.isOpen(t)||n.isOpen(s)||(e.y<t.top.y+2||e.y<s.top.y+2)&&(t.bot.y>e.y||s.bot.y>e.y)||i&&this.perpendicDistFromLineSqrdGreaterThan(e,s.bot,s.top,1,4)||x.isCollinear(t.top,e,s.top)&&this.joinEdges(t,s,t,e))}joinEdges(t,e,i,s){let r=t===e?i:e;if(!(s.x===t.bot.x&&s.y===t.bot.y&&!x.isCollinear(r.bot,s,r.top))){if(this.noteRoundedPt(e,i,s),e.outrec!==i.outrec&&n.isFront(e)){let o=this.addOutPt(t,s);this.collectCrossingOps&&this.crossingOps.push(o)}if(e.outrec.idx===i.outrec.idx){let o=this.addLocalMaxPoly(e,i,s);this.collectCrossingOps&&o!==null&&this.crossingOps.push(o)}else e.outrec.idx<i.outrec.idx?this.joinOutrecPaths(e,i):this.joinOutrecPaths(i,e);e.joinWith=B.Right,i.joinWith=B.Left}}checkJoinRight(t,e,i=!1){let s=t.nextInAEL;s!==null&&(!i&&t.curX!==s.curX||!n.isHotEdge(t)||!n.isHotEdge(s)||n.isHorizontal(t)||n.isHorizontal(s)||n.isOpen(t)||n.isOpen(s)||(e.y<t.top.y+2||e.y<s.top.y+2)&&(t.bot.y>e.y||s.bot.y>e.y)||i&&this.perpendicDistFromLineSqrdGreaterThan(e,s.bot,s.top,7,20)||x.isCollinear(t.top,e,s.top)&&this.joinEdges(t,t,s,e))}perpendicDistFromLineSqrdGreaterThan(t,e,i,s,r){let o=s/r,l=t.x-e.x,h=t.y-e.y,u=i.x-e.x,c=i.y-e.y;if(u===0&&c===0)return!1;let a=x.maxCoordForSafeCrossSq;if(Math.abs(l)<a&&Math.abs(h)<a&&Math.abs(u)<a&&Math.abs(c)<a){let S=l*c-u*h;return S*S/(u*u+c*c)>o}let d=x.crossProduct(e,t,i),p=d*d,y=o*(u*u+c*c);if(p>y*1.000000000001)return!0;if(p<y*.999999999999)return!1;if(Number.isSafeInteger(l)&&Number.isSafeInteger(h)&&Number.isSafeInteger(u)&&Number.isSafeInteger(c)){let S=BigInt(l)*BigInt(c)-BigInt(u)*BigInt(h),v=S*S,N=BigInt(u)*BigInt(u)+BigInt(c)*BigInt(c);return BigInt(r)*v>BigInt(s)*N}let E=l*c-u*h;return E*E/(u*u+c*c)>o}intersectEdges(t,e,i){let s;if(this.hasOpenPaths&&(n.isOpen(t)||n.isOpen(e))){if(n.isOpen(t)&&n.isOpen(e))return;if(n.isOpen(e)){let u=t;t=e,e=u}if(this.isJoined(e)&&this.split(e,i),this.cliptype===L.Union){if(!n.isHotEdge(e))return}else if(e.localMin.polytype===R.Subject)return;switch(this.fillrule){case w.Positive:if(e.windCount!==1)return;break;case w.Negative:if(e.windCount!==-1)return;break;default:if(Math.abs(e.windCount)!==1)return;break}if(n.isHotEdge(t))s=this.addOutPt(t,i),this.setZ(t,e,s),n.isFront(t)?t.outrec.frontEdge=null:t.outrec.backEdge=null,t.outrec=null;else if(i.x===t.localMin.vertex.pt.x&&i.y===t.localMin.vertex.pt.y&&!n.isOpenEndVertex(t.localMin.vertex)){let u=this.findEdgeWithMatchingLocMin(t);if(u!==null&&n.isHotEdge(u)){t.outrec=u.outrec,t.windDx>0?this.setSides(u.outrec,t,u):this.setSides(u.outrec,u,t);return}s=this.startOpenPath(t,i)}else s=this.startOpenPath(t,i);this.setZ(t,e,s);return}this.isJoined(t)&&this.split(t,i),this.isJoined(e)&&this.split(e,i);let r,o;switch(t.localMin.polytype===e.localMin.polytype?this.fillrule===w.EvenOdd?(r=t.windCount,t.windCount=e.windCount,e.windCount=r):(t.windCount+e.windDx===0?t.windCount=-t.windCount:t.windCount+=e.windDx,e.windCount-t.windDx===0?e.windCount=-e.windCount:e.windCount-=t.windDx):(this.fillrule!==w.EvenOdd?t.windCount2+=e.windDx:t.windCount2=t.windCount2===0?1:0,this.fillrule!==w.EvenOdd?e.windCount2-=t.windDx:e.windCount2=e.windCount2===0?1:0),this.fillrule){case w.Positive:r=t.windCount,o=e.windCount;break;case w.Negative:r=-t.windCount,o=-e.windCount;break;default:r=Math.abs(t.windCount),o=Math.abs(e.windCount);break}let l=r===0||r===1,h=o===0||o===1;if(!(!n.isHotEdge(t)&&!l||!n.isHotEdge(e)&&!h))if(this.noteRoundedPt(t,e,i),n.isHotEdge(t)&&n.isHotEdge(e))if(r!==0&&r!==1||o!==0&&o!==1||t.localMin.polytype!==e.localMin.polytype&&this.cliptype!==L.Xor)s=this.addLocalMaxPoly(t,e,i),s&&this.setZ(t,e,s);else if(n.isFront(t)||t.outrec===e.outrec){s=this.addLocalMaxPoly(t,e,i),s&&this.setZ(t,e,s);let u=this.addLocalMinPoly(t,e,i);this.noteRoundedPt(t,e,i),this.setZ(t,e,u)}else{s=this.addOutPt(t,i),this.setZ(t,e,s);let u=this.addOutPt(e,i);this.setZ(t,e,u),this.swapOutrecs(t,e)}else if(n.isHotEdge(t))s=this.addOutPt(t,i),this.setZ(t,e,s),this.swapOutrecs(t,e);else if(n.isHotEdge(e))s=this.addOutPt(e,i),this.setZ(t,e,s),this.swapOutrecs(t,e);else{let u,c;switch(this.fillrule){case w.Positive:u=t.windCount2,c=e.windCount2;break;case w.Negative:u=-t.windCount2,c=-e.windCount2;break;default:u=Math.abs(t.windCount2),c=Math.abs(e.windCount2);break}if(!n.isSamePolyType(t,e))s=this.addLocalMinPoly(t,e,i),this.setZ(t,e,s);else if(r===1&&o===1){switch(s=null,this.cliptype){case L.Union:if(!(u<=0&&c<=0))return;s=this.addLocalMinPoly(t,e,i);break;case L.Difference:(n.getPolyType(t)===R.Clip&&u>0&&c>0||n.getPolyType(t)===R.Subject&&u<=0&&c<=0)&&(s=this.addLocalMinPoly(t,e,i));break;case L.Xor:s=this.addLocalMinPoly(t,e,i);break;default:if(u<=0||c<=0)return;s=this.addLocalMinPoly(t,e,i);break}s&&this.setZ(t,e,s)}this.noteRoundedPt(t,e,i)}}noteRoundedPt(t,e,i){let s=t.outrec,r=e.outrec;(s===null||s.hasRoundedPt)&&(r===null||r.hasRoundedPt)||x.isCollinear(t.bot,i,t.top)&&x.isCollinear(e.bot,i,e.top)||(s!==null&&(s.hasRoundedPt=!0),r!==null&&(r.hasRoundedPt=!0))}swapPositionsInAEL(t,e){let i=e.nextInAEL;i!==null&&(i.prevInAEL=t);let s=t.prevInAEL;s!==null&&(s.nextInAEL=e),e.prevInAEL=s,e.nextInAEL=t,t.prevInAEL=e,t.nextInAEL=i,e.prevInAEL===null&&(this.actives=e)}isValidAelOrder(t,e){if(e.curX!==t.curX)return e.curX>t.curX;let i=x.crossProductSign(t.top,e.bot,e.top);if(i!==0)return i<0;if(!n.isMaximaEdge(t)&&t.top.y>e.top.y)return x.crossProductSign(e.bot,t.top,n.nextVertex(t).pt)<=0;if(!n.isMaximaEdge(e)&&e.top.y>t.top.y)return x.crossProductSign(e.bot,e.top,n.nextVertex(e).pt)>=0;let s=e.bot.y,r=e.isLeftBound;return t.bot.y!==s||t.localMin.vertex.pt.y!==s?e.isLeftBound:t.isLeftBound!==r?r:x.isCollinear(n.prevPrevVertex(t).pt,t.bot,t.top)?!0:x.crossProductSign(n.prevPrevVertex(t).pt,e.bot,n.prevPrevVertex(e).pt)>0===r}isJoined(t){return t.joinWith!==B.None}split(t,e){let i;t.joinWith===B.Right?(t.joinWith=B.None,t.nextInAEL.joinWith=B.None,i=this.addLocalMinPoly(t,t.nextInAEL,e,!0),this.noteRoundedPt(t,t.nextInAEL,e)):(t.joinWith=B.None,t.prevInAEL.joinWith=B.None,i=this.addLocalMinPoly(t.prevInAEL,t,e,!0),this.noteRoundedPt(t.prevInAEL,t,e)),this.collectCrossingOps&&this.crossingOps.push(i)}setSides(t,e,i){t.frontEdge=e,t.backEdge=i}findEdgeWithMatchingLocMin(t){let e=t.nextInAEL;for(;e!==null;){if(e.localMin?.equals(t.localMin))return e;!n.isHorizontal(e)&&!(t.bot.x===e.bot.x&&t.bot.y===e.bot.y)?e=null:e=e.nextInAEL}for(e=t.prevInAEL;e!==null;){if(e.localMin?.equals(t.localMin))return e;if(!n.isHorizontal(e)&&!(t.bot.x===e.bot.x&&t.bot.y===e.bot.y))return null;e=e.prevInAEL}return e}addOutPt(t,e){let i=t.outrec,s=n.isFront(t),r=i.pts,o=r.next;if(s&&e.x===r.pt.x&&e.y===r.pt.y)return r;if(!s&&e.x===o.pt.x&&e.y===o.pt.y)return o;let l=new z(e,i);return o.prev=l,l.prev=r,l.next=o,r.next=l,s&&(i.pts=l),l}addLocalMaxPoly(t,e,i){if(this.isJoined(t)&&this.split(t,i),this.isJoined(e)&&this.split(e,i),n.isFront(t)===n.isFront(e))if(n.isOpenEnd(t))this.swapFrontBackSides(t.outrec);else if(n.isOpenEnd(e))this.swapFrontBackSides(e.outrec);else return this.succeeded=!1,null;let s=this.addOutPt(t,i);if(t.outrec===e.outrec){let r=t.outrec;if(r.pts=s,this.usingPolytree){let o=n.getPrevHotEdge(t);r.isSweepRing=!0,r.isSweepOuter=n.isFront(t),o===null?r.owner=null:this.setOwner(r,o.outrec)}this.uncoupleOutRec(t)}else n.isOpen(t)?t.windDx<0?this.joinOutrecPaths(t,e):this.joinOutrecPaths(e,t):t.outrec.idx<e.outrec.idx?this.joinOutrecPaths(t,e):this.joinOutrecPaths(e,t);return s}swapFrontBackSides(t){let e=t.frontEdge;t.frontEdge=t.backEdge,t.backEdge=e,t.pts=t.pts.next}setOwner(t,e,i=!1){for(;e.owner!==null&&e.owner.pts===null;)e.owner=e.owner.owner,e.isSweepRing=!1;let s=e;if(!i)for(;s!==null&&s!==t;)s=s.owner;s===t&&(e.owner=t.owner,e.isSweepRing=!1),t.owner=e}uncoupleOutRec(t){let e=t.outrec;e!==null&&(e.frontEdge.outrec=null,e.backEdge.outrec=null,e.frontEdge=null,e.backEdge=null)}joinOutrecPaths(t,e){let i=t.outrec.pts,s=e.outrec.pts,r=i.next,o=s.next;n.isFront(t)?(o.prev=i,i.next=o,s.next=r,r.prev=s,t.outrec.pts=s,t.outrec.frontEdge=e.outrec.frontEdge,t.outrec.frontEdge!==null&&(t.outrec.frontEdge.outrec=t.outrec)):(r.prev=s,s.next=r,i.next=o,o.prev=i,t.outrec.backEdge=e.outrec.backEdge,t.outrec.backEdge!==null&&(t.outrec.backEdge.outrec=t.outrec)),e.outrec.hasRoundedPt&&(t.outrec.hasRoundedPt=!0),e.outrec.frontEdge=null,e.outrec.backEdge=null,e.outrec.pts=null,this.setOwner(e.outrec,t.outrec),e.outrec.isJoined=!e.outrec.isOpen,n.isOpenEnd(t)&&(e.outrec.pts=t.outrec.pts,t.outrec.pts=null),t.outrec=null,e.outrec=null}swapOutrecs(t,e){let i=t.outrec,s=e.outrec;if(i===s){let r=i.frontEdge;i.frontEdge=i.backEdge,i.backEdge=r;return}i!==null&&(t===i.frontEdge?i.frontEdge=e:i.backEdge=e),s!==null&&(e===s.frontEdge?s.frontEdge=t:s.backEdge=t),t.outrec=s,e.outrec=i}disposeIntersectNodes(){this.intersectList.length=0}static ptsReallyClose(t,e){return Math.abs(t.x-e.x)<2&&Math.abs(t.y-e.y)<2}static isVerySmallTriangle(t){return t.next.next===t.prev&&(n.ptsReallyClose(t.prev.pt,t.next.pt)||n.ptsReallyClose(t.pt,t.next.pt)||n.ptsReallyClose(t.pt,t.prev.pt))}static buildPath(t,e,i,s){if(t===null||t.next===t||!i&&t.next===t.prev)return!1;s.length=0;let r,o;for(e?(r=t.pt,o=t.prev):(t=t.next,r=t.pt,o=t.next),s.push(r);o!==t;)o.pt.x===r.x&&o.pt.y===r.y||(r=o.pt,s.push(r)),e?o=o.prev:o=o.next;return!0}buildPaths(t,e){t.length=0,e.length=0;let i=0;for(;i<this.outrecList.length;){let s=this.outrecList[i++];if(s.pts===null)continue;let r=[];s.isOpen?n.buildPath(s.pts,this.reverseSolution,!0,r)&&e.push(r):(this.cleanCollinear(s),n.buildPath(s.pts,this.reverseSolution,!1,r)&&t.push(r))}return!0}buildTree(t,e){t.clear(),e.length=0;let i=0;for(;i<this.outrecList.length;){let s=this.outrecList[i++];if(s.pts!==null){if(s.isOpen){let r=[];n.buildPath(s.pts,this.reverseSolution,!0,r)&&e.push(r);continue}this.checkBounds(s)&&this.recursiveCheckOwners(s,t)}}}checkBounds(t){return t.pts===null?!1:J.isEmpty(t.bounds)?(this.cleanCollinear(t),t.pts===null||!n.buildPath(t.pts,this.reverseSolution,!1,t.path)?!1:(t.bounds=x.getBounds(t.path),!0)):!0}recursiveCheckOwners(t,e){if(t.polypath!==null||J.isEmpty(t.bounds))return;this.climbOwners(t);let i=this.climbSweepOwner,s=this.climbChainEnd,r=this.climbSweepChain;t.owner!==null&&t.owner.polypath===null&&this.placeOwners(t.owner,e),this.placeOutRec(t,i,s,r,e)}placeOwners(t,e){let i=[],s=[],r=[],o=[];for(let l=t;l!==null&&l.polypath===null&&!J.isEmpty(l.bounds);l=l.owner)this.climbOwners(l),i.push(l),s.push(this.climbSweepOwner),r.push(this.climbChainEnd),o.push(this.climbSweepChain);for(let l=i.length-1;l>=0;l--)this.placeOutRec(i[l],s[l],r[l],o[l],e)}climbOwners(t){let e=t.isSweepRing?t.owner:null;for(;e!==null&&e.isJoined;)e=e.owner;let i=t.isSweepRing,s=null,r=!0;for(;t.owner!==null&&!(t.owner.splits!==null&&this.checkSplitOwner(t,t.owner.splits,r?this.getRealOutRec(t.owner.owner):null));){if(t.owner.pts!==null&&this.checkBounds(t.owner)&&this.containsRect(t.owner.bounds,t.bounds)){if(this.path1InsideOwner(t.pts,t.owner)){s=t.owner;break}r=!1}i=i&&n.isSweepSibling(t.owner,t),t.owner=t.owner.owner}this.climbSweepOwner=e,this.climbChainEnd=s,this.climbSweepChain=i}placeOutRec(t,e,i,s,r){t.nestsAsSweep=s&&(t.owner===null||t.owner===i&&i.isSweepRing&&i.isSweepOuter!==t.isSweepOuter&&i.nestsAsSweep),s&&i!==null&&i.isSweepRing&&i.isSweepOuter===t.isSweepOuter&&(e=i),e!==null&&this.checkSweepOwner(t,e,r),t.owner!==null?t.polypath=t.owner.polypath.addChild(t.path):t.polypath=r.addChild(t.path)}static isSweepSibling(t,e){return t.isSweepRing&&t.isSweepOuter===e.isSweepOuter&&(t.polypath===null||t.nestsAsSweep)||t.isJoined}hasVertexClearlyOn(t,e,i){let r={x:0,y:0},o=t;do{let l=o.pt.x,h=o.pt.y;if(this.pointInOpPolygon(o.pt,e)===i){let u=!0;for(let c=0;c<4&&u;c++)r.x=(c&1)===0?l-2:l+2,r.y=c<2?h-2:h+2,u=this.pointInOpPolygon(r,e)===i;if(u)return!0}o=o.next}while(o!==t);return!1}isInputSmall(t){let i=this.sweepBands;if(i.length===0){let o=[];for(let l of this.minimaList){let h=l.vertex,u=h.pt.y,c=h.pt.y,a=!0;do h.pt.y<u&&(u=h.pt.y),h.pt.y>c&&(c=h.pt.y),a=a&&Math.abs(h.pt.x)<=17592186044416&&Math.abs(h.pt.y)<=17592186044416,h=h.next;while((h.flags&I.LocalMin)===I.None);h.pt.y>c&&(c=h.pt.y),o.push([u,c,a?1:0])}o.sort((l,h)=>l[0]-h[0]);for(let l of o){let h=i.length;h>0&&l[0]<=i[h-2]?(l[1]>i[h-2]&&(i[h-2]=l[1]),l[2]===0&&(i[h-1]=0)):i.push(l[0],l[1],l[2])}}let s=0,r=i.length/3;for(;s<r;){let o=s+r>>>1;t.bounds.top<i[o*3]?r=o:s=o+1}return s>0&&i[(s-1)*3+2]===1}checkSweepOwner(t,e,i){if(!e.isSweepRing||!(e.polypath===null&&e.owner===null&&this.checkBounds(e))&&(e.polypath===null||!e.nestsAsSweep))return;let r=e.isSweepOuter!==t.isSweepOuter,o=r?e:e.owner;if(t.owner!==o){if(!r&&t.owner!==e||!this.isInputSmall(t)||this.hasVertexClearlyOn(t.pts,e.pts,r?g.IsOutside:g.IsInside))return;t.owner=o,o!==null&&o.polypath===null&&this.recursiveCheckOwners(o,i)}t.nestsAsSweep=!0}cleanCollinear(t){if(t=this.getRealOutRec(t),t===null||t.isOpen||t.isCleaned)return;if(t.isCleaned=!0,!n.isValidClosedPath(t.pts)){t.pts=null,t.isDisposed=!0;return}if(!this.removeCollinear(t))return;for(;this.fixSelfIntersects(t);){if(t.pts===null)return;let i=t.pts.prev===t.pts.next.next;if(!this.removeCollinear(t)||!i&&t.pts.prev===t.pts.next.next)return}let e=t.pts;e!==null&&t.hasRoundedPt&&n.isVerySmallTriangle(e)&&!this.isRegionOfInput(e,t)&&(t.pts=null,t.isDisposed=!0)}removeCollinear(t){let e=t.pts,i=e;for(;;){if(i!==null&&x.isCollinear(i.prev.pt,i.pt,i.next.pt)&&(i.pt.x===i.prev.pt.x&&i.pt.y===i.prev.pt.y||i.pt.x===i.next.pt.x&&i.pt.y===i.next.pt.y||!this.preserveCollinear||x.dotProductSign(i.prev.pt,i.pt,i.next.pt)<0)){if(i===t.pts&&(t.pts=i.prev),i=this.disposeOutPt(i),!n.isValidClosedPath(i))return t.pts=null,t.isDisposed=!0,!1;e=i;continue}if(i===null||(i=i.next,i===e))break}return!0}static isValidClosedPath(t){return t!==null&&t.next!==t&&t.next!==t.prev}isRegionOfInput(t,e){let i=t.pt,s=t.next.pt,r=t.prev.pt,o=s.x-i.x,l=s.y-i.y,h=r.x-i.x,u=r.y-i.y;return Math.abs(o*u-l*h)<.7*(Math.hypot(o,l)+Math.hypot(h,u)+Math.hypot(h-o,u-l))?!1:this.hasInputSide(i,s,r)?!0:this.pendingRegions!==null?(this.pendingRegions.push(e),!0):this.resolveRegions(e)}resolveRegions(t){let e=[t];this.pendingRegions=e;for(let c=0;c<this.outrecList.length;c++){let a=this.outrecList[c];a.pts!==null&&!a.isOpen&&this.cleanCollinear(a)}this.pendingRegions=null;let i=[];for(let c of e)i.push(new vt(c));let s=new Mt(i),r={left:0,top:0,right:0,bottom:0},o=[],l=new Set;for(let c of this.minimaList){let a=c.vertex;if(c.isOpen||l.has(a))continue;r.left=r.right=a.pt.x,r.top=r.bottom=a.pt.y;let d=a;do(d.flags&I.LocalMin)!==I.None&&l.add(d),n.growBounds(r,d.pt),d=d.next;while(d!==a);let p=s.within(r,o);if(p.length===0)continue;let y=c.polytype===R.Subject?0:1;do n.windAround(p,d.pt,d.next.pt,y,null),d=d.next;while(d!==a)}let h=new Set(e);for(let c of this.outrecList){let a=c.pts;if(a===null||c.isOpen||h.has(c))continue;r.left=r.right=a.pt.x,r.top=r.bottom=a.pt.y;let d=a;do n.growBounds(r,d.pt),d=d.next;while(d!==a);let p=s.within(r,o);if(p.length!==0)do n.windAround(p,d.pt,d.next.pt,2,null),d=d.next;while(d!==a)}let u=!1;for(let c of i){let a=c.ring;if(this.isRegionAtCentroid(c)){a===t&&(u=!0);let d=a.pts.pt,p=a.pts.next.pt,y=a.pts.prev.pt;r.left=r.right=d.x,r.top=r.bottom=d.y,n.growBounds(r,p),n.growBounds(r,y);let E=s.within(r,o);n.windAround(E,d,p,2,a),n.windAround(E,p,y,2,a),n.windAround(E,y,d,2,a)}else a.pts=null,a.isDisposed=!0}return u}isRegionAtCentroid(t){if(Number.isNaN(t.subj)||Number.isNaN(t.clip)||t.others!==(t.isOuter?0:1))return!1;let e=this.isFilledWinding(t.subj),i=this.isFilledWinding(t.clip);switch(this.cliptype){case L.Intersection:return(e&&i)===t.isOuter;case L.Union:return(e||i)===t.isOuter;case L.Difference:return(e&&!i)===t.isOuter;case L.Xor:return e!==i===t.isOuter;default:return!1}}static growBounds(t,e){e.x<t.left?t.left=e.x:e.x>t.right&&(t.right=e.x),e.y<t.top?t.top=e.y:e.y>t.bottom&&(t.bottom=e.y)}static windAround(t,e,i,s,r){let o=e.y<i.y?e.y:i.y,l=e.y<i.y?i.y:e.y,h=0,u=t.length;for(;h<u;){let c=h+u>>>1;t[c].height<o?h=c+1:u=c}for(;h<t.length&&t[h].height<=l;h++){let c=t[h];if(c.ring===r)continue;let a=3*(e.y-c.ay),d=3*(i.y-c.ay),p=c.qy,y=3*(e.x-c.ax),E=3*(i.x-c.ax),S=c.qx,v,N=a<=p!=d<=p;if(!(N&&y<S&&E<S)){if(N&&y>S&&E>S&&y<=Number.MAX_SAFE_INTEGER&&E<=Number.MAX_SAFE_INTEGER)v=d>a?1:-1;else if(v=n.edgeWinding(y,a,E,d,S,p),v===0)continue;s===0?c.subj+=v:s===1?c.clip+=v:c.others+=v}}}hasInputSide(t,e,i){if(this.inputTable===null)if(this.inputSideScans++>=4)this.indexInputVertices();else{for(let s of this.minimaList){if(s.isOpen)continue;let r=s.vertex;do{let o=r.pt,l=r.next.pt;if(n.isOneOf(o,t,e,i)&&n.isOneOf(l,t,e,i)&&(o.x!==l.x||o.y!==l.y))return!0;r=r.next}while((r.flags&I.LocalMin)===I.None)}return!1}return this.isInputEdge(t,e)||this.isInputEdge(e,i)||this.isInputEdge(i,t)}static isOneOf(t,e,i,s){return t.x===e.x&&t.y===e.y||t.x===i.x&&t.y===i.y||t.x===s.x&&t.y===s.y}static hashPoint(t){return Math.imul(t.x|0,73856093)^Math.imul(t.y|0,19349663)^Math.imul(t.x/4294967296|0,83492791)^Math.imul(t.y/4294967296|0,2654435761)}indexInputVertices(){let t=this.inputVertices;t.length=0;for(let r of this.minimaList){if(r.isOpen)continue;let o=r.vertex;do t.push(o),o=o.next;while((o.flags&I.LocalMin)===I.None)}let e=16;for(;e<2*t.length;)e*=2;let i=new Int32Array(e).fill(-1),s=e-1;for(let r=0;r<t.length;r++){let o=n.hashPoint(t[r].pt)&s;for(;i[o]!==-1;)o=o+1&s;i[o]=r}this.inputTable=i}isInputEdge(t,e){let i=this.inputVertices,s=this.inputTable,r=s.length-1;for(let o=n.hashPoint(t)&r;s[o]!==-1;o=o+1&r){let l=i[s[o]];if(l.pt.x!==t.x||l.pt.y!==t.y)continue;let h=l.prev.pt,u=l.next.pt;if(h.x===e.x&&h.y===e.y||u.x===e.x&&u.y===e.y)return!0}return!1}isFilledWinding(t){switch(this.fillrule){case w.EvenOdd:return(t&1)!==0;case w.NonZero:return t!==0;case w.Positive:return t>0;default:return t<0}}static edgeWinding(t,e,i,s,r,o){if(e<=o==s<=o)return e===o&&s===o?t<r==i<r&&t!==r&&i!==r?0:NaN:e===o&&t===r||s===o&&i===r?NaN:0;let l=i-t,h=s-e,u=r-i,c=o-s,a;if(l<67108864&&l>-67108864&&h<67108864&&h>-67108864&&u<67108864&&u>-67108864&&c<67108864&&c>-67108864){let d=l*c-h*u;a=d>0?1:d<0?-1:0}else{if(!Number.isSafeInteger(t)||!Number.isSafeInteger(e)||!Number.isSafeInteger(i)||!Number.isSafeInteger(s))return NaN;a=x.crossProductSign({x:t,y:e},{x:i,y:s},{x:r,y:o})}return a===0?NaN:s>e==a>0?a:0}disposeOutPt(t){let e=t.next===t?null:t.next;return t.prev.next=t.next,t.next.prev=t.prev,e}fixSelfIntersects(t){let e=t.pts;if(e.prev===e.next.next)return!1;let i=!1;for(;;){if(e.next&&e.next.next&&this.boundingBoxesOverlap(e.prev.pt,e.pt,e.next.pt,e.next.next.pt)&&x.segsIntersect(e.prev.pt,e.pt,e.next.pt,e.next.next.pt)){if((e===t.pts||e.next===t.pts)&&(t.pts=t.pts.prev),this.doSplitOp(t,e),i=!0,t.pts===null)return!0;if(e=t.pts,e.prev===e.next.next)break;continue}if(e=e.next,e===t.pts)break}return i}doSplitOp(t,e){let i=e.prev,s=e.next.next;t.pts=i;let r=x.getLineIntersectPt(i.pt,e.pt,e.next.pt,s.pt);this.zCallbackInternal&&this.zCallbackInternal(i.pt,e.pt,e.next.pt,s.pt,r);let o=n.areaOutPt(i),l=o<_?-o:o;if(l<Le){t.pts=null,t.isDisposed=!0;return}let h=this.areaTriangle(r,e.pt,e.next.pt),u=h<_?-h:h;if(t.isSweepRing=!1,t.hasRoundedPt=!0,r.x===i.pt.x&&r.y===i.pt.y||r.x===s.pt.x&&r.y===s.pt.y)s.prev=i,i.next=s;else{let p=new z(r,t);p.prev=i,p.next=s,s.prev=p,i.next=p}if(u<Pe)return;let c=!(u>l)&&h>_!=o>_;if(c&&!n.triangleInsidePath(i,r,e.pt,e.next.pt))return;let a=this.newOutRec();a.hasRoundedPt=!0,a.owner=c?t:t.owner,e.outrec=a,e.next.outrec=a;let d=new z(r,a);d.prev=e.next,d.next=e,a.pts=d,e.prev=d,e.next.next=d,this.usingPolytree&&(this.path1InsidePath2(i,d)?(a.splits===null&&(a.splits=[]),a.splits.push(t.idx)):(t.splits===null&&(t.splits=[]),t.splits.push(a.idx)))}static triangleInsidePath(t,e,i,s){let r=(e.x+i.x+s.x)/3,o=(e.y+i.y+s.y)/3,l=0,h=t;do{let u=h.pt,c=h.next.pt,a=(c.x-u.x)*(o-u.y)-(r-u.x)*(c.y-u.y);u.y<=o?c.y>o&&a>0&&l++:c.y<=o&&a<0&&l--,h=h.next}while(h!==t);return l!==0}static areaOutPt(t){let e=x.maxCoordForSafeAreaProduct,i=0,s=!0,r=t;do{let l=r.prev,h=r.pt;if(Math.abs(l.pt.x)>=e||Math.abs(l.pt.y)>=e||Math.abs(h.x)>=e||Math.abs(h.y)>=e){s=!1;break}i+=(l.pt.y+h.y)*(l.pt.x-h.x),r=r.next}while(r!==t);if(s)return BigInt(Math.round(i));let o=_;r=t;do{let l=r.prev;if(Number.isSafeInteger(l.pt.y)&&Number.isSafeInteger(r.pt.y)&&Number.isSafeInteger(l.pt.x)&&Number.isSafeInteger(r.pt.x)){let h=BigInt(l.pt.y)+BigInt(r.pt.y),u=BigInt(l.pt.x)-BigInt(r.pt.x);o+=h*u}else{let h=l.pt.y+r.pt.y,u=l.pt.x-r.pt.x;o+=BigInt(Math.round(h*u))}r=r.next}while(r!==t);return o}areaTriangle(t,e,i){let s=x.maxCoordForSafeAreaProduct;if(Math.abs(t.x)<s&&Math.abs(t.y)<s&&Math.abs(e.x)<s&&Math.abs(e.y)<s&&Math.abs(i.x)<s&&Math.abs(i.y)<s){let o=(i.y+t.y)*(i.x-t.x)+(t.y+e.y)*(t.x-e.x)+(e.y+i.y)*(e.x-i.x);return BigInt(Math.round(o))}if(Number.isSafeInteger(t.x)&&Number.isSafeInteger(t.y)&&Number.isSafeInteger(e.x)&&Number.isSafeInteger(e.y)&&Number.isSafeInteger(i.x)&&Number.isSafeInteger(i.y)){let o=(BigInt(i.y)+BigInt(t.y))*(BigInt(i.x)-BigInt(t.x)),l=(BigInt(t.y)+BigInt(e.y))*(BigInt(t.x)-BigInt(e.x)),h=(BigInt(e.y)+BigInt(i.y))*(BigInt(e.x)-BigInt(i.x));return o+l+h}let r=(i.y+t.y)*(i.x-t.x)+(t.y+e.y)*(t.x-e.x)+(e.y+i.y)*(e.x-i.x);return BigInt(Math.round(r))}isValidOwner(t,e){for(;e!==null&&e!==t;)e=e.owner;return e===null}containsRect(t,e){return e.left>=t.left&&e.right<=t.right&&e.top>=t.top&&e.bottom<=t.bottom}checkSplitOwner(t,e,i){let s=null,r=0,o=t,l=0;for(;;){if(l===0){if(r>=e.length){if(s===null)return!1;e=s.splits,r=s.idx,o=s.split,l=s.step,s=s.prev;continue}if(o=this.outrecList[e[r]],l=1,o.pts===null&&o.splits!==null){if(o.recursiveSplit===t){++r,l=0;continue}o.recursiveSplit=t,s={splits:e,idx:r,split:o,step:l,prev:s},e=o.splits,r=0,l=0;continue}}if(l===1){let h=o.isDisposed,u=this.getRealOutRec(o);if(u===null||u===t||h&&u===i||u.recursiveSplit===t){++r,l=0;continue}if(u.recursiveSplit=t,o=u,l=2,u.splits!==null){s={splits:e,idx:r,split:o,step:l,prev:s},e=u.splits,r=0,l=0;continue}}if(++r,l=0,!(!this.checkBounds(o)||!this.containsRect(o.bounds,t.bounds)||!this.path1InsideOwner(t.pts,o)))return this.isValidOwner(t,o)||(o.owner=t.owner,o.isSweepRing=!1),t.owner=o,!0}}},et=class extends Lt{constructor(){super(...arguments);f(this,"zCallback")}getZCallback(){return this.zCallback}addPath(e,i,s=!1){super.addPath(e,i,s)}addReuseableData(e){super.addReuseableData(e)}addPaths(e,i,s=!1){super.addPaths(e,i,s)}addSubject(e){this.addPaths(e,R.Subject)}addOpenSubject(e){this.addPaths(e,R.Subject,!0)}addClip(e){this.addPaths(e,R.Clip)}execute(e,i,s,r){if(Array.isArray(s)){let o=s,l=r;o.length=0,l&&(l.length=0),this.usingPolytree=!1;try{this.executeInternal(e,i),this.succeeded&&this.buildPaths(o,l||[])}finally{this.clearSolutionOnly()}return this.succeeded}else{let o=s,l=r;o.clear(),l&&(l.length=0),this.usingPolytree=!0;try{this.executeInternal(e,i),this.succeeded&&this.buildTree(o,l||[])}finally{this.clearSolutionOnly()}return this.succeeded}}};var T;(function(n){n[n.Miter=0]="Miter",n[n.Square=1]="Square",n[n.Bevel=2]="Bevel",n[n.Round=3]="Round"})(T||(T={}));var O;(function(n){n[n.Polygon=0]="Polygon",n[n.Joined=1]="Joined",n[n.Butt=2]="Butt",n[n.Square=3]="Square",n[n.Round=4]="Round"})(O||(O={}));function ct(n){return n<=BigInt(Number.MAX_SAFE_INTEGER)?Number(n):n}function Ne(n){let t=n.length,e=n[0].x,i=e,s=n[0].y,r=s,o=!0;for(let u=0;u<t;u++){let c=n[u];c.x<e?e=c.x:c.x>i&&(i=c.x),c.y<s?s=c.y:c.y>r&&(r=c.y),o&&!(Number.isSafeInteger(c.x)&&Number.isSafeInteger(c.y))&&(o=!1)}let l=Math.max(i-e,r-s);if(!o||l<67108864){let u=o?Number.MAX_SAFE_INTEGER:1/0,c=0,a=n[t-1].x-e,d=n[t-1].y-s,p=0;for(;p<t;p++){let y=n[p].x-e,E=n[p].y-s;if(c+=a*E-y*d,c>u||c<-u)break;a=y,d=E}if(p===t)return c<0?{sign:-1,twiceMagnitude:-c}:{sign:c>0?1:0,twiceMagnitude:c}}if(o&&l<=Number.MAX_SAFE_INTEGER){let u=Number.MAX_SAFE_INTEGER,c=0,a=0,d=n[t-1].x-e,p=n[t-1].y-s,y=0;for(;y<t;y++){let E=n[y].x-e,S=n[y].y-s,v=d*S,N=E*p,X=v-N,q=v-X;if(a+=x.productError(d,S,v)-x.productError(E,p,N)+(v-(X+q)+(q-N)),a>u||a<-u)break;let Z=c+X;if(q=Z-c,a+=c-(Z-q)+(X-q),c=Z,a>u||a<-u)break;d=E,p=S}if(y===t){let E=BigInt(c)+BigInt(a);return E<0?{sign:-1,twiceMagnitude:ct(-E)}:{sign:E>0?1:0,twiceMagnitude:ct(E)}}}let h=BigInt(0);for(let u=0,c=t-1;u<t;c=u++)h+=BigInt(n[c].x)*BigInt(n[u].y)-BigInt(n[u].x)*BigInt(n[c].y);return h<0?{sign:-1,twiceMagnitude:ct(-h)}:{sign:h>0?1:0,twiceMagnitude:ct(h)}}function Re(n,t){for(let e of n){let i=t(e);if(i!==g.IsOn)return i===g.IsInside}return!0}function Gt(n,t){let e=!0;for(let i of n){let s=t(i);if(s===g.IsInside)return!0;s===g.IsOutside&&(e=!1)}return e}function ke(n){let t=n.length,e=n[0],i=1;for(;i<t&&n[i].x===e.x&&n[i].y===e.y;)i++;if(i===t)return!0;let s=n[i];for(i++;i<t;i++)if(x.crossProductSign(e,s,n[i])!==0)return!1;return!0}var j=class j{constructor(t){f(this,"boxes");f(this,"isActive");f(this,"levels",[]);this.boxes=t,this.isActive=new Array(t.length).fill(!1);let e=j.nodeSize,i=t;for(;i.length>0;){let s=j.tileOrder(i),r=new Array(i.length),o=[];for(let l=0;l<s.length;l+=e){let h=Math.min(e,s.length-l),u={left:1/0,top:1/0,right:-1/0,bottom:-1/0,first:l,count:h,activeCount:0};for(let c=l;c<l+h;c++){let a=i[s[c]];a.left<u.left&&(u.left=a.left),a.top<u.top&&(u.top=a.top),a.right>u.right&&(u.right=a.right),a.bottom>u.bottom&&(u.bottom=a.bottom),r[s[c]]=o.length}o.push(u)}if(this.levels.push({items:s,parents:r,nodes:o}),o.length===1)break;i=o}}setActive(t,e){if(this.isActive[t]===e)return;this.isActive[t]=e;let i=t;for(let s of this.levels)i=s.parents[i],s.nodes[i].activeCount+=e?1:-1}query(t,e,i=!1){let s=this.levels;if(s.length===0)return;let r=[],o=[],l=s.length-1;for(let h=0;h<s[l].nodes.length;h++)r.push(l),o.push(h);for(;r.length>0;){let h=r.pop(),u=s[h],c=u.nodes[o.pop()];if(!(i&&c.activeCount===0||!t(c)))for(let a=c.first;a<c.first+c.count;a++){let d=u.items[a];h>0?(r.push(h-1),o.push(d)):(!i||this.isActive[d])&&t(this.boxes[d])&&e(d)}}}static tileOrder(t){let e=t.length,i=j.nodeSize,s=new Array(e),r=new Array(e),o=new Array(e);for(let a=0;a<e;a++)s[a]=t[a].left/2+t[a].right/2,r[a]=t[a].top/2+t[a].bottom/2,o[a]=a;o.sort((a,d)=>s[a]-s[d]);let l=Math.floor((e+i-1)/i),h=Math.ceil(Math.sqrt(l)),u=Math.floor((l+h-1)/h)*i;if(u>=e)return o.sort((a,d)=>r[a]-r[d]);let c=[];for(let a=0;a<e;a+=u){let d=o.slice(a,Math.min(a+u,e));d.sort((p,y)=>r[p]-r[y]);for(let p of d)c.push(p)}return c}};f(j,"nodeSize",16);var Ot=j,At=class{constructor(t){f(this,"indexes");this.indexes=new Array(t)}locate(t,e,i){if(e.length<=V.defaultThreshold)return x.pointInPolygon(t,e);let s=this.indexes[i];return s===void 0&&(s=new V,s.buildFromPath(e),this.indexes[i]=s),s.empty?x.pointInPolygon(t,e):s.pointInPolygon(t)}},Ct=class{constructor(t,e,i=O.Polygon){f(this,"inPaths");f(this,"joinType");f(this,"endType");f(this,"areas",[]);f(this,"outerIdx",0);f(this,"outerSign",0);f(this,"isStray",null);f(this,"pathsReversed",!1);this.joinType=e,this.endType=i;let s=i===O.Polygon||i===O.Joined;this.inPaths=[];for(let o of t){let l=it.stripDuplicates(o,s);for(let h of l)if(!(Math.abs(h.x)<=Number.MAX_SAFE_INTEGER&&Math.abs(h.y)<=Number.MAX_SAFE_INTEGER))throw new RangeError("ClipperOffset: path coordinates must be finite and within Number.MAX_SAFE_INTEGER");l.length>0&&this.inPaths.push(l)}if(i!==O.Polygon)return;let r=0;for(let o=0;o<this.inPaths.length;o++){let l=Ne(this.inPaths[o]);this.areas.push(l),l.twiceMagnitude>r&&(r=l.twiceMagnitude,this.outerSign=l.sign,this.outerIdx=o)}}isStrayPath(t){return this.isStray!==null&&this.isStray[t]}},m=class m{constructor(t=2,e=0,i=!1,s=!1){f(this,"groupList",[]);f(this,"pathOut",[]);f(this,"normals",[]);f(this,"solution",[]);f(this,"solutionTree",null);f(this,"groupDelta",0);f(this,"delta",0);f(this,"mitLimSqr",0);f(this,"stepsPerRad",0);f(this,"stepSin",0);f(this,"stepCos",0);f(this,"joinType",T.Bevel);f(this,"arcTolerance",0);f(this,"mergeGroups",!0);f(this,"miterLimit",2);f(this,"preserveCollinear",!1);f(this,"reverseSolution",!1);f(this,"nonNegativeInput",!1);f(this,"clampToRange",!1);f(this,"concaveCrossings",!1);f(this,"zCallback");f(this,"deltaCallback",null);f(this,"ZCB",(t,e,i,s,r)=>{(t.z||0)!==0&&(t.z===i.z||t.z===s.z)?r.z=t.z:(i.z||0)!==0&&i.z===e.z?r.z=i.z:(e.z||0)!==0&&e.z===s.z?r.z=e.z:this.zCallback&&this.zCallback(t,e,i,s,r)});this.miterLimit=t,this.arcTolerance=e,this.mergeGroups=!0,this.preserveCollinear=i,this.reverseSolution=s}clear(){this.groupList.length=0}addPath(t,e,i){if(t.length===0)return;let s=[t];this.addPaths(s,e,i)}addPaths(t,e,i){t.length!==0&&this.groupList.push(new Ct(t,e,i))}setGroupOrientations(){let t=this.groupList,e=!1,i=!1,s=!1;for(let b of t){b.pathsReversed=b.outerSign<0,b.isStray=null,e=e||b.outerSign>0,i=i||b.outerSign<0;for(let A=0;A<b.areas.length&&!s;A++){let C=b.areas[A].sign;s=C!==0&&C!==b.outerSign}}let r=e&&i;if(!r&&!s)return;let o=[],l=[],h=[],u=[],c=[],a=new Array(t.length).fill(0);for(let b=0;b<t.length;b++){let A=t[b];for(let C=0;C<A.areas.length;C++)A.areas[C].sign!==0&&(C===A.outerIdx&&(a[b]=o.length),o.push(A.areas[C].twiceMagnitude),l.push(b),h.push(C),u.push(x.getBounds(A.inPaths[C])));c.push(o.length)}let d=o.length,p=new Array(d);for(let b=0;b<d;b++)p[b]=b;let y=b=>h[b]===t[l[b]].outerIdx;r&&p.sort((b,A)=>{if(o[b]>o[A])return-1;if(o[b]<o[A])return 1;let C=y(b),Y=y(A);return C===Y?0:C?-1:1});let E=b=>t[l[b]].inPaths[h[b]],S=b=>t[l[b]].areas[h[b]].sign,v=b=>S(b)<0===t[l[b]].pathsReversed,N=null,X=()=>{if(N!==null)return N;N=new Ot(u);for(let b=0;b<d;b++)N.setActive(b,v(b));return N},q=new At(d),Z=b=>A=>q.locate(A,E(b),b);for(let b of p){let A=l[b],C=t[A],Y=E(b),D=u[b];if(h[b]===C.outerIdx){if(!r)continue;let F=[];X().query(P=>D.left>=P.left&&D.right<=P.right&&D.top>=P.top&&D.bottom<=P.bottom,P=>{l[P]!==A&&o[P]>o[b]&&!t[l[P]].isStrayPath(h[P])&&F.push(P)}),F.sort((P,Rt)=>o[P]<o[Rt]?-1:o[P]>o[Rt]?1:0);let ft=d,Nt=!1;for(let P of F){if(ft<d&&o[P]>o[ft])break;Re(Y,Z(P))&&(ft=P,v(P)&&S(P)!==C.outerSign&&(Nt=!0))}if(!Nt)continue;C.pathsReversed=!C.pathsReversed;let Ut=X();for(let P=A>0?c[A-1]:0;P<c[A];P++)Ut.setActive(P,v(P));continue}if(v(b))continue;let at=a[A],st=u[at],nt=v(at)&&Math.max(st.left,D.left)<=Math.min(st.right,D.right)&&Math.max(st.top,D.top)<=Math.min(st.bottom,D.bottom)&&Gt(Y,Z(at));nt||X().query(F=>!nt&&Math.max(F.left,D.left)<=Math.min(F.right,D.right)&&Math.max(F.top,D.top)<=Math.min(F.bottom,D.bottom),F=>{o[F]>=o[b]&&(nt=Gt(Y,Z(F)))},!0),!nt&&(C.isStray===null&&(C.isStray=new Array(C.inPaths.length).fill(!1)),C.isStray[h[b]]=!0)}}initClipper(t){t.preserveCollinear=this.preserveCollinear,t.zCallback=this.ZCB}fail(t){throw this.solution.length=0,new RangeError(t)}checkDelta(t){return Math.abs(t)<=Number.MAX_SAFE_INTEGER?t:this.clampToRange&&!Number.isNaN(t)?t<0?-Number.MAX_SAFE_INTEGER:Number.MAX_SAFE_INTEGER:this.fail("ClipperOffset: delta must be finite and within Number.MAX_SAFE_INTEGER")}checkArcSteps(t){return t<=x.maxArcSteps||this.fail("ClipperOffset: arcTolerance is too small for this delta, an arc would need more than 2^22 steps"),t}checkCoordRange(t,e){let i=Number.MAX_SAFE_INTEGER;for(let s=e;s<t.length;s++){let r=t[s];for(let o=0;o<r.length;o++){let l=r[o];Math.abs(l.x)<=i&&Math.abs(l.y)<=i||((!this.clampToRange||Number.isNaN(l.x)||Number.isNaN(l.y))&&this.fail("ClipperOffset: the offset passes Number.MAX_SAFE_INTEGER"),l.x=m.clampCoord(l.x),l.y=m.clampCoord(l.y))}}}static clampCoord(t){return t>Number.MAX_SAFE_INTEGER?Number.MAX_SAFE_INTEGER:t<-Number.MAX_SAFE_INTEGER?-Number.MAX_SAFE_INTEGER:t}keepGrownRegions(){this.checkCoordRange(this.solution,this.solution.length-1);let t=new et;this.initClipper(t),t.addSubject([this.solution.pop()]);let e=[];t.execute(L.Union,w.Positive,e);for(let i of e)this.solution.push(i)}executeInternal(t){if(t=this.checkDelta(t),this.groupList.length===0)return;this.setGroupOrientations();let e=[];if(Math.abs(t)<.5)for(let i of this.groupList){if(i.endType!==O.Polygon){for(let s of i.inPaths)e.push(s);continue}for(let s=0;s<i.inPaths.length;s++){if(i.isStrayPath(s))continue;let r=i.inPaths[s];this.solution.push(i.pathsReversed?[...r].reverse():r)}}else{this.delta=t,this.concaveCrossings=this.nonNegativeInput&&t>0&&t<17592186044416&&this.deltaCallback===null&&this.groupList.every(i=>i.joinType===T.Round&&i.endType===O.Polygon),this.mitLimSqr=this.miterLimit<=1?2:2/m.sqr(this.miterLimit);for(let i of this.groupList)this.doGroupOffset(i);this.checkCoordRange(this.solution,0)}if(this.solution.length>0){let i=new et;this.initClipper(i),i.reverseSolution=this.reverseSolution,i.addSubject(this.solution),this.solutionTree!==null?i.execute(L.Union,w.Positive,this.solutionTree):i.execute(L.Union,w.Positive,this.solution)}if(this.solutionTree===null)for(let i of e)this.solution.push(i)}execute(t,e){if(Array.isArray(e)){let i=e;i.length=0,this.solution=i,this.solutionTree=null,this.executeInternal(t)}else{let i=e;i.clear(),this.solutionTree=i,this.solution=[],this.executeInternal(t)}}executeWithCallback(t,e){this.deltaCallback=t,this.execute(1,e)}static getUnitNormal(t,e){let i=e.x-t.x,s=e.y-t.y;if(i===0&&s===0)return{x:0,y:0};let r=1/Math.sqrt(i*i+s*s);return{x:s*r,y:-i*r}}static translatePoint(t,e,i){return{x:t.x+e,y:t.y+i,z:t.z}}static reflectPoint(t,e){return{x:e.x+(e.x-t.x),y:e.y+(e.y-t.y),z:t.z}}static almostZero(t,e=.001){return Math.abs(t)<e}static hypotenuse(t,e){return Math.sqrt(t*t+e*e)}static normalizeVector(t){let e=m.hypotenuse(t.x,t.y);if(m.almostZero(e))return{x:0,y:0};let i=1/e;return{x:t.x*i,y:t.y*i}}static getAvgUnitVector(t,e){return m.normalizeVector({x:t.x+e.x,y:t.y+e.y})}static squareIntersect(t,e,i,s,r){let o=x.getLineIntersectPtD(t,e,i,s),l=o.success?o.ip:{x:r.x,y:r.y};return l.z=r.z,l}getPerpendic(t,e){return{x:x.roundAwayFromZero(t.x+e.x*this.groupDelta),y:x.roundAwayFromZero(t.y+e.y*this.groupDelta),z:t.z||0}}getPerpendicD(t,e){return{x:t.x+e.x*this.groupDelta,y:t.y+e.y*this.groupDelta,z:t.z||0}}doBevel(t,e,i){let s,r,o=t[e].z||0;if(e===i){let l=Math.abs(this.groupDelta);s={x:x.roundAwayFromZero(t[e].x-l*this.normals[e].x),y:x.roundAwayFromZero(t[e].y-l*this.normals[e].y),z:o},r={x:x.roundAwayFromZero(t[e].x+l*this.normals[e].x),y:x.roundAwayFromZero(t[e].y+l*this.normals[e].y),z:o}}else s={x:x.roundAwayFromZero(t[e].x+this.groupDelta*this.normals[i].x),y:x.roundAwayFromZero(t[e].y+this.groupDelta*this.normals[i].y),z:o},r={x:x.roundAwayFromZero(t[e].x+this.groupDelta*this.normals[e].x),y:x.roundAwayFromZero(t[e].y+this.groupDelta*this.normals[e].y),z:o};this.pathOut.push(s),this.pathOut.push(r)}static roundPoint(t){return wt.create(t.x,t.y,t.z||0)}doSquare(t,e,i){let s;e===i?s={x:this.normals[e].y,y:-this.normals[e].x}:s=m.getAvgUnitVector({x:-this.normals[i].y,y:this.normals[i].x},{x:this.normals[e].y,y:-this.normals[e].x});let r=Math.abs(this.groupDelta),o={x:t[e].x,y:t[e].y,z:t[e].z||0};o=m.translatePoint(o,r*s.x,r*s.y);let l=m.translatePoint(o,this.groupDelta*s.y,this.groupDelta*-s.x),h=m.translatePoint(o,this.groupDelta*-s.y,this.groupDelta*s.x),u=this.getPerpendicD(t[i],this.normals[i]);if(e===i){let c={x:u.x+s.x*this.groupDelta,y:u.y+s.y*this.groupDelta},a=m.squareIntersect(l,h,u,c,o);this.pathOut.push(m.roundPoint(m.reflectPoint(a,o))),this.pathOut.push(m.roundPoint(a))}else{let c=this.getPerpendicD(t[e],this.normals[i]),a=m.squareIntersect(l,h,u,c,o);this.pathOut.push(m.roundPoint(a)),this.pathOut.push(m.roundPoint(m.reflectPoint(a,o)))}}doMiter(t,e,i,s){let r=this.groupDelta/(s+1);this.pathOut.push({x:x.roundAwayFromZero(t[e].x+(this.normals[i].x+this.normals[e].x)*r),y:x.roundAwayFromZero(t[e].y+(this.normals[i].y+this.normals[e].y)*r),z:t[e].z||0})}setArcSteps(t){let e=Math.abs(t),i=this.arcTolerance>m.Tolerance?Math.min(e,this.arcTolerance):e*m.arc_const,s=Math.min(Math.PI/Math.acos(1-i/e),e*Math.PI);this.clampToRange&&s>m.clampedStepsPer360&&(s=m.clampedStepsPer360),this.stepSin=Math.sin(2*Math.PI/s),this.stepCos=Math.cos(2*Math.PI/s),t<0&&(this.stepSin=-this.stepSin),this.stepsPerRad=s/(2*Math.PI)}doRound(t,e,i,s){this.deltaCallback!==null&&this.setArcSteps(this.groupDelta);let r=this.checkArcSteps(Math.ceil(this.stepsPerRad*Math.abs(s))),o=t[e],l=o.z||0,h={x:this.normals[i].x*this.groupDelta,y:this.normals[i].y*this.groupDelta};e===i&&qt.negate(h),this.pathOut.push({x:x.roundAwayFromZero(o.x+h.x),y:x.roundAwayFromZero(o.y+h.y),z:l});for(let u=1;u<r;u++)h={x:h.x*this.stepCos-this.stepSin*h.y,y:h.x*this.stepSin+h.y*this.stepCos},this.pathOut.push({x:x.roundAwayFromZero(o.x+h.x),y:x.roundAwayFromZero(o.y+h.y),z:l});this.pathOut.push(this.getPerpendic(t[e],this.normals[e]))}buildNormals(t){let e=t.length;if(this.normals.length=0,e!==0){for(let i=0;i<e-1;i++)this.normals.push(m.getUnitNormal(t[i],t[i+1]));this.normals.push(m.getUnitNormal(t[e-1],t[0]))}}offsetPoint(t,e,i,s){if(wt.equals(e[i],e[s]))return;let r=x.crossProductD(this.normals[i],this.normals[s]),o=x.dotProductD(this.normals[i],this.normals[s]);if(r>1?r=1:r<-1&&(r=-1),this.deltaCallback!==null&&(this.groupDelta=this.checkDelta(this.deltaCallback(e,this.normals,i,s)),t.pathsReversed&&(this.groupDelta=-this.groupDelta)),Math.abs(this.groupDelta)<=m.Tolerance){this.pathOut.push(e[i]);return}if(o>-.999?r*this.groupDelta<0:t.endType===O.Polygon&&x.crossProductSign(e[s],e[i],e[i+1===e.length?0:i+1])*this.groupDelta<0)this.pathOut.push(this.getPerpendic(e[i],this.normals[s])),this.pathOut.push(e[i]),this.pathOut.push(this.getPerpendic(e[i],this.normals[i]));else if(o>.999&&this.joinType!==T.Round)this.doMiter(e,i,s,o);else switch(this.joinType){case T.Miter:o>this.mitLimSqr-1?this.doMiter(e,i,s,o):this.doSquare(e,i,s);break;case T.Round:this.doRound(e,i,s,Math.atan2(r,o));break;case T.Bevel:this.doBevel(e,i,s);break;default:this.doSquare(e,i,s);break}}offsetPolygon(t,e){this.pathOut=[];let i=e.length;if((t.outerSign!==0&&this.delta<0&&this.delta>-17592186044416&&this.deltaCallback===null||this.concaveCrossings)&&i>=3)this.offsetPolygonCrossings(t,e);else{let r=i-1;for(let o=0;o<i;o++)this.offsetPoint(t,e,o,r),r=o}t.pathsReversed&&this.pathOut.reverse(),this.solution.push(this.pathOut)}crossingReach(t,e,i){let s=x.crossProductD(this.normals[e],this.normals[i]),r=x.dotProductD(this.normals[e],this.normals[i]);if(s*this.groupDelta>=0||r<0)return 0;let o=Math.abs(this.groupDelta);if(!this.concaveCrossings&&o*(1-r)>=2)return 0;let l=4503599627370496-2*o,h=t[e+1===t.length?0:e+1],u=t[e],c=t[i];return Math.abs(c.x)<l&&Math.abs(c.y)<l&&Math.abs(u.x)<l&&Math.abs(u.y)<l&&Math.abs(h.x)<l&&Math.abs(h.y)<l?Math.abs(this.groupDelta*s)+1:0}offsetPolygonCrossings(t,e){let i=e.length,s=this.crossingReach(e,0,i-1),r=this.crossingReach(e,i-1,i-2),o=s;for(let l=0,h=i-1;l<i;h=l,l++){let u=l+1===i?0:l+1,c=u!==0?this.crossingReach(e,u,l):s,a=e[l].x-e[h].x,d=e[l].y-e[h].y,p=e[u].x-e[l].x,y=e[u].y-e[l].y;o>0&&r+o<=Math.sqrt(a*a+d*d)&&o+c<=Math.sqrt(p*p+y*y)?this.doMiter(e,l,h,x.dotProductD(this.normals[l],this.normals[h])):this.offsetPoint(t,e,l,h),r=o,o=c}}offsetOpenJoined(t,e){this.offsetPolygon(t,e);let i=[...e].reverse();this.buildNormals(i),this.offsetPolygon(t,i)}offsetOpenPath(t,e,i){this.pathOut=[];let s=e.length-1;if(this.deltaCallback!==null&&(this.groupDelta=this.checkDelta(this.deltaCallback(e,this.normals,0,0))),Math.abs(this.groupDelta)<=m.Tolerance)this.pathOut.push(e[0]);else switch(i){case O.Butt:this.doBevel(e,0,0);break;case O.Round:this.doRound(e,0,0,Math.PI);break;default:this.doSquare(e,0,0);break}for(let r=1,o=0;r<s;r++)this.offsetPoint(t,e,r,o),o=r;for(let r=s;r>0;r--)this.normals[r]={x:-this.normals[r-1].x,y:-this.normals[r-1].y};if(this.normals[0]=this.normals[s],this.deltaCallback!==null&&(this.groupDelta=this.checkDelta(this.deltaCallback(e,this.normals,s,s))),Math.abs(this.groupDelta)<=m.Tolerance)this.pathOut.push(e[s]);else switch(i){case O.Butt:this.doBevel(e,s,s);break;case O.Round:this.doRound(e,s,s,Math.PI);break;default:this.doSquare(e,s,s);break}for(let r=s-1,o=s;r>0;r--)this.offsetPoint(t,e,r,o),o=r;this.solution.push(this.pathOut)}doGroupOffset(t){if(t.endType===O.Polygon){let e=t.outerSign!==0?this.delta:Math.abs(this.delta);this.groupDelta=t.pathsReversed?-e:e}else this.groupDelta=Math.abs(this.delta);this.joinType=t.joinType,(t.joinType===T.Round||t.endType===O.Round)&&this.setArcSteps(this.groupDelta),this.concaveCrossings=this.concaveCrossings&&this.stepsPerRad*Math.PI>=2;for(let e=0;e<t.inPaths.length;e++){if(t.isStrayPath(e))continue;let i=t.inPaths[e];this.pathOut=[];let s=i.length;if(s===0)continue;if(this.buildNormals(i),s===1){let o=i[0],l=t.endType===O.Polygon?this.delta:Math.abs(this.delta);if(this.deltaCallback!==null&&(l=this.checkDelta(this.deltaCallback(i,this.normals,0,0)),this.groupDelta=t.pathsReversed?-l:l),l<1)continue;let h=o.z||0;if(t.joinType===T.Round){this.deltaCallback!==null&&this.setArcSteps(this.groupDelta);let u=Math.abs(this.groupDelta),c=this.checkArcSteps(Math.ceil(this.stepsPerRad*2*Math.PI));if(this.clampToRange&&(c=Math.min(c>2?c:Math.max(3,Math.trunc(Math.PI*Math.sqrt(u))),m.clampedStepsPer360)),this.pathOut=m.ellipse(o,u,u,c),this.pathOut.length===0){this.clampToRange||this.fail("ClipperOffset: the offset passes Number.MAX_SAFE_INTEGER");for(let a of m.ellipse({x:0,y:0},u,u,c))this.pathOut.push({x:m.clampCoord(x.roundAwayFromZero(o.x+a.x)),y:m.clampCoord(x.roundAwayFromZero(o.y+a.y))})}if(h!==0)for(let a=0;a<this.pathOut.length;a++)this.pathOut[a].z=h}else{let u=Math.ceil(Math.abs(this.groupDelta)),c={left:o.x-u,top:o.y-u,right:o.x+u,bottom:o.y+u};this.pathOut=[{x:c.left,y:c.top,z:h},{x:c.right,y:c.top,z:h},{x:c.right,y:c.bottom,z:h},{x:c.left,y:c.bottom,z:h}]}this.solution.push(this.pathOut);continue}let r=t.endType;switch(s===2&&r===O.Joined&&(r=t.joinType===T.Round?O.Round:O.Square),r){case O.Polygon:{let o=t.areas[e].sign===0&&ke(i);if(o&&this.deltaCallback===null&&this.delta<0)break;this.offsetPolygon(t,i),o&&this.deltaCallback!==null&&this.keepGrownRegions();break}case O.Joined:this.offsetOpenJoined(t,i);break;default:this.offsetOpenPath(t,i,r);break}}}static stripDuplicates(t,e){return zt(t,e)}static sqr(t){return t*t}static ellipse(t,e,i=0,s=0){return Vt(t,e,i,s)}};f(m,"Tolerance",1e-12),f(m,"arc_const",.002),f(m,"clampedStepsPer360",1048576);var it=m;return Qt(Te);})();
+</script>
+<script id="geometry">
+"use strict";
+const MAX_ROWS = 250_000;
+const MAX_SEGMENTS = 300_000;
+const HOLE = [[[0, 0], [10, 0], [10, 8], [0, 8]], [[4, 2], [6, 2], [6, 6], [4, 6]]];
+const CONCAVE = [[[0, 0], [10, 0], [10, 8], [7, 8], [7, 3], [3, 3], [3, 8], [0, 8]]];
+const ISLANDS = [[[0, 0], [4, 0], [4, 6], [0, 6]], [[6, 2], [10, 2], [10, 8], [6, 8]]];
+const CIRCLE = [Array.from({length: 128}, (_, i) => {
+  const angle = i * Math.PI / 64;
+  return [5 + 4 * Math.cos(angle), 4 + 4 * Math.sin(angle)];
+})];
+const STRESS = [[[0, 0], [100, 0], [100, 100], [0, 100]]];
+const STRESS_PARAMS = {angle: 0, spacing: 0.001, offset: 0.0005};
+
+// Geometry seam: rings in model-space mm -> packed ordered endpoints [x1,y1,x2,y2].
+// Inputs are read-only. No timers, DOM, device coordinates, or draw calls enter here.
+function scanFill(rings, {angle, spacing, offset}) {
+  if (![angle, spacing, offset].every(Number.isFinite) || spacing <= 0) {
+    throw new RangeError("角度和偏移须为有限数，线距须为正数。");
+  }
+  const radians = (angle % 360) * Math.PI / 180;
+  let c = Math.cos(radians);
+  let s = Math.sin(radians);
+  if (Math.abs(c) < 4 * Number.EPSILON) c = 0;
+  if (Math.abs(s) < 4 * Number.EPSILON) s = 0;
+  let low = Infinity;
+  let high = -Infinity;
+  const projected = rings.filter(ring => ring.length >= 3).map(ring => ring.map(([x, y]) => {
+    const u = c * x + s * y;
+    const v = -s * x + c * y;
+    if (!Number.isFinite(u) || !Number.isFinite(v)) throw new RangeError("轮廓坐标超出数值范围。");
+    low = Math.min(low, v);
+    high = Math.max(high, v);
+    return [u, v];
+  }));
+  const empty = {segments: new Float64Array(0), length: 0, rows: 0};
+  if (!projected.length || low === high) return empty;
+  let phase = offset % spacing;
+  if (phase < 0) phase += spacing;
+  if (phase === spacing) phase = 0;
+  if ((high - low) / spacing > MAX_ROWS) throw new RangeError("扫描行跨度超过 250,000，请加大线距。");
+
+  function firstRow(v) {
+    const index = ((v - low) - phase) / spacing;
+    const nearest = Math.round(index);
+    // Absorb roundoff when a projected vertex falls on an integer row.
+    return Math.abs(index - nearest) <= 1e-9 ? nearest : Math.ceil(index);
+  }
+
+  const edges = [];
+  for (const ring of projected) {
+    for (let i = 0; i < ring.length; i++) {
+      let [u0, v0] = ring[i];
+      let [u1, v1] = ring[(i + 1) % ring.length];
+      // 跳过平行边，剩余边取 [低端, 高端)。一进一出的公共顶点只计一次，
+      // 局部最低点计两次、最高点计零次，切触时奇偶状态不变。
+      if (v0 === v1) continue;
+      if (v0 > v1) {
+        [u0, u1] = [u1, u0];
+        [v0, v1] = [v1, v0];
+      }
+      const start = Math.max(0, firstRow(v0));
+      const end = firstRow(v1);
+      if (start < end) edges.push({start, end, u0, du: u1 - u0, v0: v0 - low, dv: v1 - v0});
+    }
+  }
+  edges.sort((a, b) => a.start - b.start);
+  let segments = new Float64Array(256);
+  let used = 0;
+  let total = 0;
+  let compensation = 0;
+  let rows = 0;
+  let cursor = 0;
+  const active = [];
+  const crossings = [];
+  const spans = [];
+  let visits = 0;
+
+  function append(a, b, v) {
+    if (used / 4 === MAX_SEGMENTS) throw new RangeError("线段超过 300,000，请加大线距。");
+    if (used === segments.length) {
+      const larger = new Float64Array(Math.min(segments.length * 2, MAX_SEGMENTS * 4));
+      larger.set(segments);
+      segments = larger;
+    }
+    segments[used++] = c * a - s * v;
+    segments[used++] = s * a + c * v;
+    segments[used++] = c * b - s * v;
+    segments[used++] = s * b + c * v;
+    const corrected = Math.abs(b - a) - compensation;
+    const sum = total + corrected;
+    compensation = (sum - total) - corrected;
+    total = sum;
+  }
+
+  for (let row = 0; cursor < edges.length || active.length; row++) {
+    let keep = 0;
+    for (const edge of active) if (row < edge.end) active[keep++] = edge;
+    active.length = keep;
+    // Jump over empty gaps. Only visit edges that cross the current row.
+    if (!keep && cursor < edges.length) row = Math.max(row, edges[cursor].start);
+    while (cursor < edges.length && edges[cursor].start === row) active.push(edges[cursor++]);
+    if (!active.length) continue;
+    visits += active.length;
+    if (visits > 4_000_000) throw new RangeError("相交计算超过演示上限，请加大线距。");
+    const relativeV = phase + row * spacing;
+    crossings.length = 0;
+    for (const edge of active) {
+      const fraction = Math.max(0, Math.min(1, (relativeV - edge.v0) / edge.dv));
+      crossings.push(edge.u0 + fraction * edge.du);
+    }
+    if (crossings.length % 2 !== 0) throw new Error("出现奇数个交点，请检查轮廓或数值尺度。");
+    if (crossings.length === 2) {
+      if (crossings[0] > crossings[1]) [crossings[0], crossings[1]] = [crossings[1], crossings[0]];
+    } else {
+      crossings.sort((a, b) => a - b);
+    }
+    spans.length = 0;
+    for (let i = 0; i < crossings.length; i += 2) {
+      const a = crossings[i];
+      const b = crossings[i + 1];
+      if (a === b) continue;
+      // A doubled crossing at a tangent can split a continuous filled span.
+      if (spans.length && spans[spans.length - 1] === a) spans[spans.length - 1] = b;
+      else spans.push(a, b);
+    }
+    if (!spans.length) continue;
+    const v = low + relativeV;
+    if (rows % 2 === 0) {
+      for (let i = 0; i < spans.length; i += 2) append(spans[i], spans[i + 1], v);
+    } else {
+      for (let i = spans.length - 1; i > 0; i -= 2) append(spans[i], spans[i - 1], v);
+    }
+    rows++;
+  }
+  return {segments: segments.subarray(0, used), length: total, rows};
+}
+</script>
+<script id="offset-geometry">
+"use strict";
+const OFFSET_SCALE = 1e6;
+const OFFSET_COORD_LIMIT = 1e12;
+
+function exactSide(a, b, c) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const x = c[0] - a[0], y = c[1] - a[1];
+  const left = dx * y, right = dy * x;
+  if (Number.isSafeInteger(left) && Number.isSafeInteger(right)) return Math.sign(left - right);
+  const cross = BigInt(dx) * BigInt(y) - BigInt(dy) * BigInt(x);
+  return cross > 0n ? 1 : cross < 0n ? -1 : 0;
+}
+
+function boundsOf(path) {
+  let xmin = Infinity, ymin = Infinity, xmax = -Infinity, ymax = -Infinity;
+  for (const [x, y] of path) {
+    xmin = Math.min(xmin, x);
+    ymin = Math.min(ymin, y);
+    xmax = Math.max(xmax, x);
+    ymax = Math.max(ymax, y);
+  }
+  return {xmin, ymin, xmax, ymax};
+}
+
+function pointInBox([x, y], bounds) {
+  return x >= bounds.xmin && x <= bounds.xmax && y >= bounds.ymin && y <= bounds.ymax;
+}
+
+function edgesIntersect(first, second) {
+  const {a, b} = first;
+  const {a: c, b: d} = second;
+  const sideC = exactSide(a, b, c), sideD = exactSide(a, b, d);
+  const sideA = exactSide(c, d, a), sideB = exactSide(c, d, b);
+  return (sideC === 0 && pointInBox(c, first)) || (sideD === 0 && pointInBox(d, first)) ||
+    (sideA === 0 && pointInBox(a, second)) || (sideB === 0 && pointInBox(b, second)) ||
+    (sideA * sideB < 0 && sideC * sideD < 0);
+}
+
+function signedTwiceArea(path) {
+  let area = 0n;
+  let [px, py] = path[path.length - 1];
+  for (const [x, y] of path) {
+    area += BigInt(px) * BigInt(y) - BigInt(x) * BigInt(py);
+    [px, py] = [x, y];
+  }
+  return area;
+}
+
+function containsPoint(path, point) {
+  let inside = false;
+  for (let i = 0, j = path.length - 1; i < path.length; j = i++) {
+    const a = path[j], b = path[i];
+    if ((a[1] > point[1]) === (b[1] > point[1])) continue;
+    if (exactSide(a, b, point) === Math.sign(b[1] - a[1])) inside = !inside;
+  }
+  return inside;
+}
+
+function inspectOffsetPaths(paths, label) {
+  const edges = [];
+  const boxes = [];
+  for (let ring = 0; ring < paths.length; ring++) {
+    const path = paths[ring];
+    if (path.length < 3) throw new Error(label + "有不足三个顶点的轮廓。");
+    boxes.push(boundsOf(path));
+    for (let i = 0; i < path.length; i++) {
+      const a = path[i], b = path[(i + 1) % path.length], c = path[(i + 2) % path.length];
+      const box = boundsOf([a, b]);
+      if (a[0] === b[0] && a[1] === b[1]) throw new Error(label + "有重合顶点。");
+      if (exactSide(a, b, c) === 0 && (pointInBox(c, box) || pointInBox(a, boundsOf([b, c])))) {
+        throw new Error(label + "有折返重叠边。");
+      }
+      edges.push({a, b, ...box, ring, i, n: path.length});
+    }
+  }
+  edges.sort((a, b) => a.xmin - b.xmin);
+  let pairs = 0;
+  for (let i = 0; i < edges.length; i++) {
+    const a = edges[i];
+    for (let j = i + 1; j < edges.length && edges[j].xmin <= a.xmax; j++) {
+      if (++pairs > 4_000_000) throw new Error(label + "过于复杂，无法核验轮廓拓扑。");
+      const b = edges[j];
+      if (a.ymax < b.ymin || b.ymax < a.ymin) continue;
+      const gap = Math.abs(a.i - b.i);
+      if (a.ring === b.ring && (gap === 1 || gap === a.n - 1)) continue;
+      if (edgesIntersect(a, b)) throw new Error(label + "存在自交、接触或重叠。");
+    }
+  }
+  let shells = 0, holes = 0, area = 0n;
+  const signs = paths.map((path, i) => {
+    // 边界已经排除相交和接触，任选顶点可判断该环被多少其他环包含。
+    let depth = 0;
+    for (let j = 0; j < paths.length; j++) {
+      if (i === j || !pointInBox(path[0], boxes[j])) continue;
+      if (containsPoint(paths[j], path[0])) depth++;
+    }
+    const signed = signedTwiceArea(path);
+    if (signed === 0n) throw new Error(label + "存在零面积轮廓。");
+    const sign = depth % 2 === 0 ? 1 : -1;
+    if (sign > 0) shells++;
+    else holes++;
+    const magnitude = signed < 0n ? -signed : signed;
+    area += sign > 0 ? magnitude : -magnitude;
+    return sign;
+  });
+  return {shells, holes, area, signs};
+}
+
+function offsetRings(rings, amount) {
+  if (!Number.isFinite(amount)) throw new RangeError("偏置量须为有限数。");
+  if (amount === 0 || rings.length === 0) return {rings, warning: ""};
+  const delta = Math.round(Math.abs(amount) * OFFSET_SCALE) * Math.sign(amount);
+  if (delta === 0) throw new RangeError("偏置量小于整数网格可分辨范围。");
+  const paths = rings.map(path => path.map(point => point.map(axis => {
+    const scaled = Math.round(axis * OFFSET_SCALE);
+    if (!Number.isSafeInteger(scaled) || 3 * Math.abs(delta) + Math.abs(scaled) > OFFSET_COORD_LIMIT) {
+      throw new RangeError("偏置量或轮廓坐标超出整数安全范围。");
+    }
+    return scaled;
+  })));
+  const before = inspectOffsetPaths(paths, "原轮廓");
+  const input = paths.map((path, i) => {
+    const positive = signedTwiceArea(path) > 0n;
+    const points = path.map(([x, y]) => ({x, y}));
+    // 模型坐标 Y 向上。把材料外环归一为正面积，孔环归一为负面积。
+    return positive === (before.signs[i] > 0) ? points : points.reverse();
+  });
+  const {ClipperOffset, JoinType, EndType} = EmbeddedClipper2;
+  const engine = new ClipperOffset(2);
+  engine.addPaths(input, JoinType.Miter, EndType.Polygon);
+  const output = [];
+  engine.execute(delta, output);
+  if (!output.length) throw new Error("偏置后轮廓全部消失，请减小内缩量。");
+  let vertices = 0;
+  const scaled = output.map(path => path.map(({x, y}) => {
+    if (++vertices > 16_384) throw new Error("偏置结果顶点数超出 16,384。");
+    if (![x, y].every(value => Number.isSafeInteger(value) && Math.abs(value) <= OFFSET_COORD_LIMIT)) {
+      throw new Error("偏置结果坐标超出整数安全范围。");
+    }
+    return [x, y];
+  }));
+  const after = inspectOffsetPaths(scaled, "偏置结果");
+  if (scaled.some((path, i) => (signedTwiceArea(path) > 0n) !== (after.signs[i] > 0))) {
+    throw new Error("偏置结果的外框或孔洞绕向异常。");
+  }
+  if (delta > 0 ? after.area <= before.area : after.area >= before.area) {
+    throw new Error("偏置结果面积变化与偏置方向不符，或变化低于整数精度。");
+  }
+  const warning = before.shells === after.shells && before.holes === after.holes ? "" :
+    `偏置后拓扑变化：外框 ${before.shells}→${after.shells}，孔洞 ${before.holes}→${after.holes}。原轮廓已保留。`;
+  return {rings: scaled.map(path => path.map(([x, y]) => [x / OFFSET_SCALE, y / OFFSET_SCALE])), warning};
+}
+</script>
+<script id="dxf">
+"use strict";
+function writeDxf(rings, segments) {
+  const chunks = [];
+  const put = (...pairs) => chunks.push(pairs.join("\r\n") + "\r\n");
+  let handle = 256;
+  const nextHandle = () => (handle++).toString(16).toUpperCase();
+  put(0, "SECTION", 2, "HEADER",
+    9, "$ACADVER", 1, "AC1015", 9, "$INSUNITS", 70, 4,
+    9, "$MEASUREMENT", 70, 1, 9, "$HANDSEED", 5,
+    (handle + rings.length + segments.length / 4).toString(16).toUpperCase(),
+    0, "ENDSEC");
+  put(0, "SECTION", 2, "TABLES",
+    0, "TABLE", 2, "LTYPE", 5, "10", 330, "0", 100, "AcDbSymbolTable", 70, 1,
+    0, "LTYPE", 5, "11", 330, "10", 100, "AcDbSymbolTableRecord", 100, "AcDbLinetypeTableRecord",
+    2, "CONTINUOUS", 70, 0, 3, "Solid line", 72, 65, 73, 0, 40, 0,
+    0, "ENDTAB",
+    0, "TABLE", 2, "LAYER", 5, "12", 330, "0", 100, "AcDbSymbolTable", 70, 3);
+  for (const [name, id, color] of [["0", "13", 7], ["CONTOUR", "14", 7], ["HATCH", "15", 4]]) {
+    put(0, "LAYER", 5, id, 330, "12", 100, "AcDbSymbolTableRecord", 100, "AcDbLayerTableRecord",
+      2, name, 70, 0, 62, color, 6, "CONTINUOUS");
+  }
+  put(0, "ENDTAB",
+    0, "TABLE", 2, "BLOCK_RECORD", 5, "16", 330, "0", 100, "AcDbSymbolTable", 70, 2);
+  for (const [name, id] of [["*Model_Space", "17"], ["*Paper_Space", "18"]]) {
+    put(0, "BLOCK_RECORD", 5, id, 330, "16", 100, "AcDbSymbolTableRecord",
+      100, "AcDbBlockTableRecord", 2, name);
+  }
+  put(0, "ENDTAB", 0, "ENDSEC", 0, "SECTION", 2, "BLOCKS");
+  for (const [name, owner, start, end] of [
+    ["*Model_Space", "17", "19", "1A"], ["*Paper_Space", "18", "1B", "1C"],
+  ]) {
+    put(0, "BLOCK", 5, start, 330, owner, 100, "AcDbEntity", 8, "0",
+      100, "AcDbBlockBegin", 2, name, 70, 0, 10, 0, 20, 0, 30, 0, 3, name, 1, "",
+      0, "ENDBLK", 5, end, 330, owner, 100, "AcDbEntity", 8, "0", 100, "AcDbBlockEnd");
+  }
+  put(0, "ENDSEC", 0, "SECTION", 2, "ENTITIES");
+  for (const ring of rings) {
+    put(0, "LWPOLYLINE", 5, nextHandle(), 330, "17", 100, "AcDbEntity", 8, "CONTOUR",
+      100, "AcDbPolyline", 90, ring.length, 70, 1);
+    for (const [x, y] of ring) put(10, x, 20, y);
+  }
+  for (let i = 0; i < segments.length; i += 4) {
+    put(0, "LINE", 5, nextHandle(), 330, "17", 100, "AcDbEntity", 8, "HATCH", 100, "AcDbLine",
+      10, segments[i], 20, segments[i + 1], 30, 0, 11, segments[i + 2], 21, segments[i + 3], 31, 0);
+  }
+  put(0, "ENDSEC", 0, "EOF");
+  return chunks.join("");
+}
+
+// Read one record at a time, including large exports. Group 0 starts a record.
+function* dxfRecords(text) {
+  let index = 0, record;
+  function readLine() {
+    const end = text.indexOf("\n", index);
+    if (end < 0) throw new Error("DXF 行或组码不完整。");
+    const line = text.slice(index, end).trim();
+    index = end + 1;
+    return line;
+  }
+  while (index < text.length) {
+    const code = Number(readLine());
+    const value = readLine();
+    if (code === 0) {
+      if (record) yield record;
+      record = {kind: value, tags: []};
+    } else {
+      if (!record || !Number.isInteger(code)) throw new Error("DXF 组码无效。");
+      record.tags.push([code, value]);
+    }
+  }
+  if (record) yield record;
+}
+
+function verifyDxf(text, rings, segments) {
+  let section = "", version, units, contours = 0, lines = 0, maxDifference = 0, eof = false;
+  const layers = new Set();
+  function requireDxf(condition, message) {
+    if (!condition) throw new Error("DXF 回读失败：" + message);
+  }
+  function compare(value, expected) {
+    requireDxf(typeof value === "string" && value !== "" && Number.isFinite(Number(value)) &&
+      Number.isFinite(expected), "坐标缺失或无效");
+    maxDifference = Math.max(maxDifference, Math.abs(Number(value) - expected));
+  }
+  for (const {kind, tags} of dxfRecords(text)) {
+    requireDxf(!eof, "EOF 之后存在多余记录");
+    const tag = code => tags.find(pair => pair[0] === code)?.[1];
+    if (kind === "SECTION") {
+      section = tag(2);
+      if (section === "HEADER") {
+        for (let i = 0; i < tags.length - 1; i++) {
+          if (tags[i][0] !== 9) continue;
+          const [code, value] = tags[i + 1];
+          if (tags[i][1] === "$ACADVER" && code === 1) version = value;
+          if (tags[i][1] === "$INSUNITS" && code === 70) units = value;
+        }
+      }
+    } else if (kind === "ENDSEC") section = "";
+    else if (kind === "EOF") eof = true;
+    else if (section === "TABLES" && kind === "LAYER") layers.add(tag(2));
+    else if (section === "ENTITIES") {
+      if (kind === "LWPOLYLINE") {
+        requireDxf(tag(8) === "CONTOUR" && (Number(tag(70)) & 1) === 1, "轮廓图层或闭合标记错误");
+        const ring = rings[contours++];
+        const vertices = tags.filter(([code]) => code === 10 || code === 20);
+        requireDxf(ring && Number(tag(90)) === ring.length && vertices.length === ring.length * 2, "轮廓顶点数错误");
+        ring.forEach(([x, y], i) => {
+          requireDxf(vertices[i * 2][0] === 10 && vertices[i * 2 + 1][0] === 20, "轮廓顶点顺序错误");
+          compare(vertices[i * 2][1], x);
+          compare(vertices[i * 2 + 1][1], y);
+        });
+      } else if (kind === "LINE") {
+        requireDxf(tag(8) === "HATCH", "填充图层错误");
+        [10, 20, 11, 21].forEach((code, i) => compare(tag(code), segments[lines * 4 + i]));
+        compare(tag(30), 0);
+        compare(tag(31), 0);
+        lines++;
+      } else requireDxf(false, "遇到未知实体 " + kind);
+    }
+  }
+  requireDxf(eof && !section && version === "AC1015" && units === "4", "文件结束标记、版本或毫米单位错误");
+  requireDxf(layers.has("CONTOUR") && layers.has("HATCH"), "缺少加工图层");
+  requireDxf(contours === rings.length && lines === segments.length / 4, "实体数量错误");
+  requireDxf(maxDifference === 0, "坐标与页面计算不一致");
+  return {contours, lines, maxDifference};
+}
+</script>
+<script id="unit-tests">
+"use strict";
+function runUnitTests() {
+  const standard = {angle: 0, spacing: 2, offset: 1};
+  function equal(actual, expected) {
+    if (actual !== expected) throw new Error(`期望 ${expected}，实际 ${actual}`);
+  }
+  function near(actual, expected, tolerance = 1e-9) {
+    if (!Number.isFinite(actual) || Math.abs(actual - expected) > tolerance) {
+      throw new Error(`期望 ${expected} ± ${tolerance}，实际 ${actual}`);
+    }
+  }
+  function result(rings, params, rows, count, length) {
+    const fill = scanFill(rings, params);
+    equal(fill.rows, rows);
+    equal(fill.segments.length / 4, count);
+    near(fill.length, length);
+    return fill.segments;
+  }
+  function coordinates(actual, expected) {
+    equal(actual.length, expected.length);
+    expected.forEach((value, i) => near(actual[i], value));
+  }
+  const cases = [
+    ["矩形带孔 / 4 行、6 段、36 mm", () => {
+      coordinates(result(HOLE, standard, 4, 6, 36), [
+        0, 1, 10, 1, 10, 3, 6, 3, 4, 3, 0, 3,
+        0, 5, 4, 5, 6, 5, 10, 5, 10, 7, 0, 7,
+      ]);
+      result([HOLE[1].slice().reverse(), HOLE[0].slice().reverse()], standard, 4, 6, 36);
+    }],
+    ["圆的 128 边近似 / 中心弦 8 mm、斜弦解析交点", () => {
+      coordinates(result(CIRCLE, {...standard, spacing: 10, offset: 4}, 1, 1, 8), [1, 4, 9, 4]);
+      // The row halfway up the first edge intersects exactly at its midpoint.
+      const [a, b] = CIRCLE[0];
+      const y = (a[1] + b[1]) / 2;
+      const right = (a[0] + b[0]) / 2;
+      const ends = result(CIRCLE, {...standard, spacing: 10, offset: y}, 1, 1, 2 * (right - 5));
+      coordinates(ends, [10 - right, y, right, y]);
+    }],
+    ["凹多边形 / 4 行、7 段、28 mm", () => {
+      const ends = result(CONCAVE, standard, 4, 7, 28);
+      coordinates(ends.subarray(4, 12), [10, 3, 7, 3, 3, 3, 0, 3]);
+    }],
+    ["顶点压线 / 穿过顶点一次，极值零长度丢弃", () => {
+      const diamond = [[[0, 2], [2, 0], [4, 2], [2, 4]]];
+      coordinates(result(diamond, {...standard, offset: 0}, 1, 1, 4), [0, 2, 4, 2]);
+    }],
+    ["孔洞尖点 / 接触处保持连续填充", () => {
+      const pointedHole = [[4, 3], [6, 3], [5, 1]];
+      const ends = result([HOLE[0], pointedHole], standard, 4, 4, 40);
+      coordinates(ends.subarray(0, 4), [0, 1, 10, 1]);
+    }],
+    ["水平边 / 取低边、舍高边", () => {
+      coordinates(result([HOLE[0]], {...standard, spacing: 8, offset: 0}, 1, 1, 10), [0, 0, 10, 0]);
+    }],
+    ["空轮廓 / 0 行、0 段、0 mm", () => {
+      result([], standard, 0, 0, 0);
+      result([[], [[0, 0], [1, 1]]], standard, 0, 0, 0);
+    }],
+    ["分离轮廓 / 4 行、6 段、24 mm", () => {
+      result(ISLANDS, standard, 4, 6, 24);
+    }],
+    ["90° 旋转与负偏移 / 蛇形端点", () => {
+      coordinates(result([HOLE[0]], {angle: 90, spacing: 5, offset: -4}, 2, 2, 16), [
+        9, 0, 9, 8, 4, 8, 4, 0,
+      ]);
+    }],
+    ["十万段 / 100,000 行、100,000 段、10,000,000 mm", () => {
+      const ends = result(STRESS, STRESS_PARAMS, 100_000, 100_000, 10_000_000);
+      coordinates(ends.subarray(0, 4), [0, 0.0005, 100, 0.0005]);
+      coordinates(ends.subarray(-4), [100, 99.9995, 0, 99.9995]);
+    }],
+    ["无效线距和超限 / 抛出 RangeError", () => {
+      for (const spacing of [0, -1, Infinity, 1e-10]) {
+        let name = "";
+        try { scanFill(HOLE, {...standard, spacing}); } catch (error) { name = error.name; }
+        equal(name, "RangeError");
+      }
+    }],
+  ];
+  return cases.map(([name, check]) => {
+    try {
+      check();
+      return {name, passed: true};
+    } catch (error) {
+      return {name, passed: false, error: error.message};
+    }
+  });
+}
+</script>
+<script id="v3-tests">
+"use strict";
+function runV3Tests() {
+  const params = {angle: 0, spacing: 2, offset: 1};
+  const box = [HOLE[0]];
+  function check(actual, expected) {
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      throw new Error(`期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(actual)}`);
+    }
+  }
+  function areaOf(path) {
+    const points = path.map(point => point.map(axis => Math.round(axis * OFFSET_SCALE)));
+    return Number(signedTwiceArea(points)) / (2 * OFFSET_SCALE ** 2);
+  }
+  function areas(paths) {
+    return paths.map(areaOf).sort((a, b) => a - b);
+  }
+  function throwsWith(action, message) {
+    let actual = "";
+    try { action(); } catch (error) { actual = error.message; }
+    if (!actual.includes(message)) throw new Error(`期望错误包含「${message}」，实际「${actual}」`);
+  }
+  const cases = [
+    ["零偏置 / 同一轮廓输入，端点逐个完全相同", () => {
+      for (const rings of [HOLE, CIRCLE, CONCAVE, ISLANDS]) {
+        const effective = offsetRings(rings, 0).rings;
+        check(effective === rings, true);
+        const actual = scanFill(effective, params);
+        const expected = scanFill(rings, params);
+        check(Array.from(actual.segments), Array.from(expected.segments));
+      }
+    }],
+    ["矩形 −1 mm / 10×8→8×6 mm，面积 80→48 mm²，填充 3 段 24 mm", () => {
+      const {rings} = offsetRings(box, -1);
+      check(boundsOf(rings[0]), {xmin: 1, ymin: 1, xmax: 9, ymax: 7});
+      check(areas(rings), [48]);
+      const fill = scanFill(rings, params);
+      check([fill.rows, fill.length], [3, 24]);
+      check(Array.from(fill.segments), [1, 2, 9, 2, 9, 4, 1, 4, 1, 6, 9, 6]);
+    }],
+    ["带孔矩形 ±0.5 mm / 材料 72→48 / 96 mm²，孔 8→15 / 3 mm²", () => {
+      check(areas(offsetRings(HOLE, -0.5).rings), [-15, 63]);
+      check(areas(offsetRings(HOLE, +0.5).rings), [-3, 99]);
+      check(areas(offsetRings([HOLE[1].slice().reverse(), HOLE[0].slice().reverse()], -0.5).rings), [-15, 63]);
+      const inward = offsetRings(HOLE, -0.5).rings;
+      check(boundsOf(inward.find(path => areaOf(path) < 0)), {xmin: 3.5, ymin: 1.5, xmax: 6.5, ymax: 6.5});
+      const fill = scanFill(inward, params);
+      check([fill.rows, fill.segments.length / 4, fill.length], [3, 6, 18]);
+    }],
+    ["三层嵌套 / 外框、孔洞和孔内岛按包含深度绕向", () => {
+      const outer = [[0, 0], [20, 0], [20, 20], [0, 20]];
+      const hole = [[3, 3], [17, 3], [17, 17], [3, 17]];
+      const island = [[6, 6], [14, 6], [14, 14], [6, 14]];
+      check(areas(offsetRings([island, outer.slice().reverse(), hole], -1).rings), [-256, 36, 324]);
+    }],
+    ["过度内缩与拓扑变化 / 消失报错，分裂提示", () => {
+      throwsWith(() => offsetRings(box, -6), "全部消失");
+      const split = offsetRings(HOLE, -1);
+      check(areas(split.rings), [12, 12]);
+      if (!split.warning.includes("拓扑变化")) throw new Error("缺少分裂提示");
+    }],
+    ["自交轮廓 / 阻止无效几何进入偏置", () => {
+      throwsWith(() => offsetRings([[[0, 0], [4, 4], [0, 4], [4, 0]]], 0.5), "自交");
+    }],
+    ["DXF 回读 / 两层、闭合轮廓、实体数、端点与毫米单位", () => {
+      const {rings} = offsetRings(HOLE, -0.5);
+      const fill = scanFill(rings, {...params, angle: 27});
+      const dxf = writeDxf(rings, fill.segments);
+      check(verifyDxf(dxf, rings, fill.segments), {contours: 2, lines: fill.segments.length / 4, maxDifference: 0});
+      throwsWith(() => verifyDxf(dxf.replace("$INSUNITS\r\n70\r\n4", "$INSUNITS\r\n70\r\n1"), rings, fill.segments), "毫米");
+      throwsWith(() => verifyDxf(dxf.replace("8\r\nCONTOUR", "8\r\nHATCH"), rings, fill.segments), "图层");
+    }],
+  ];
+  return cases.map(([name, test]) => {
+    try {
+      test();
+      return {name, passed: true};
+    } catch (error) {
+      return {name, passed: false, error: error.message};
+    }
+  });
+}
+</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const base = $("base").getContext("2d", {alpha: false});
+const overlay = $("overlay").getContext("2d");
+const presets = {hole: HOLE, circle: CIRCLE, concave: CONCAVE, islands: ISLANDS};
+const number = new Intl.NumberFormat("en-US", {maximumFractionDigits: 3});
+const formatMs = ms => ms.toFixed(2);
+const segmentCount = () => fill.segments.length / 4;
+let rings = HOLE;
+let effectiveRings = [];
+let exportReady = false;
+let fill = scanFill([], {angle: 0, spacing: 1, offset: 0});
+let draft = null;
+let view;
+let batches = [];
+let step = 0;
+let timer = null;
+let busy = false;
+let viewRevision = 0;
+let paintedWidth = 0;
+let paintedHeight = 0;
+let paintedDpr = 0;
+
+function status(message, error = false) {
+  $("status").textContent = message;
+  $("status").classList.toggle("error", error);
+}
+
+function modelBounds() {
+  let left = 0, right = 10, bottom = 0, top = 8;
+  for (const ring of [...rings, ...effectiveRings]) {
+    for (const [x, y] of ring) {
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      bottom = Math.min(bottom, y);
+      top = Math.max(top, y);
+    }
+  }
+  return {left, right, bottom, top};
+}
+
+function fitView(width, height, bounds) {
+  const {left, right, bottom, top} = bounds;
+  const scale = Math.min((width - 60) / (right - left), (height - 62) / (top - bottom));
+  return {
+    width, height, scale,
+    x: width / 2 - (left + right) * scale / 2,
+    y: height / 2 + (bottom + top) * scale / 2,
+  };
+}
+
+function gridSpacing() {
+  const target = 52 / view.scale;
+  const decade = 10 ** Math.floor(Math.log10(target));
+  for (const unit of [1, 2, 5, 10]) if (unit * decade >= target) return unit * decade;
+}
+
+function ink(i, count) {
+  const fraction = i / Math.max(1, count - 1);
+  return `hsl(${190 - 119 * fraction} 76% 68%)`;
+}
+
+function buildBatches() {
+  const count = segmentCount();
+  const groupSize = Math.max(1, Math.ceil(count / 24));
+  const output = [];
+  const ends = fill.segments;
+  for (let start = 0; start < count; start += groupSize) {
+    const path = new Path2D();
+    for (let i = start; i < Math.min(start + groupSize, count); i++) {
+      const p = i * 4;
+      path.moveTo(view.x + ends[p] * view.scale, view.y - ends[p + 1] * view.scale);
+      path.lineTo(view.x + ends[p + 2] * view.scale, view.y - ends[p + 3] * view.scale);
+    }
+    output.push({path, color: ink(start, count)});
+  }
+  return output;
+}
+
+function traceRing(path, points) {
+  points.forEach(([x, y], i) => {
+    const pixels = [view.x + x * view.scale, view.y - y * view.scale];
+    if (i === 0) path.moveTo(...pixels);
+    else path.lineTo(...pixels);
+  });
+}
+
+function paintBase() {
+  const {width, height, scale, x, y} = view;
+  const grid = gridSpacing();
+  const pixelGrid = grid * scale;
+  base.fillStyle = "#101721";
+  base.fillRect(0, 0, width, height);
+  base.lineWidth = 1;
+  base.strokeStyle = "#253342";
+  base.beginPath();
+  for (let px = x % pixelGrid; px < width; px += pixelGrid) {
+    if (px < 0) continue;
+    base.moveTo(px, 0);
+    base.lineTo(px, height);
+  }
+  for (let py = y % pixelGrid; py < height; py += pixelGrid) {
+    if (py < 0) continue;
+    base.moveTo(0, py);
+    base.lineTo(width, py);
+  }
+  base.stroke();
+  function outlineFor(paths) {
+    const outline = new Path2D();
+    for (const ring of paths) {
+      traceRing(outline, ring);
+      outline.closePath();
+    }
+    return outline;
+  }
+  const original = outlineFor(rings);
+  const shifted = effectiveRings !== rings ? outlineFor(effectiveRings) : original;
+  base.fillStyle = "#1b2b3a";
+  base.fill(shifted, "evenodd");
+  base.lineWidth = segmentCount() > 2_000 ? 1 : 1.65;
+  for (const {path, color} of batches) {
+    base.strokeStyle = color;
+    base.stroke(path);
+  }
+  base.strokeStyle = "#8199ac";
+  base.lineWidth = 1.3;
+  base.stroke(original);
+  if (effectiveRings !== rings && effectiveRings.length) {
+    base.strokeStyle = "#61d9ee";
+    base.lineWidth = 1.8;
+    base.setLineDash([6, 4]);
+    base.stroke(shifted);
+    base.setLineDash([]);
+  }
+  if (x >= 18 && x <= width - 18 && y >= 18 && y <= height - 18) {
+    base.fillStyle = "#b2c4d3";
+    base.font = "11px Consolas, monospace";
+    base.fillText("(0, 0)", x + 4, y + 17);
+  }
+}
+
+function drawArrow(context, x1, y1, x2, y2, color, width) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const distance = Math.hypot(dx, dy);
+  context.strokeStyle = color;
+  context.lineWidth = width;
+  context.beginPath();
+  context.moveTo(x1, y1);
+  context.lineTo(x2, y2);
+  if (distance > 9) {
+    const size = Math.min(9, distance / 3);
+    const u = dx / distance * size;
+    const v = dy / distance * size;
+    context.moveTo(x2 - u + v * 0.55, y2 - v - u * 0.55);
+    context.lineTo(x2, y2);
+    context.lineTo(x2 - u - v * 0.55, y2 - v + u * 0.55);
+  }
+  context.stroke();
+}
+
+function paintOverlay(position = step) {
+  const {width, height, x, y, scale} = view;
+  overlay.clearRect(0, 0, width, height);
+  const count = segmentCount();
+  const ends = fill.segments;
+  overlay.font = "600 12px Consolas, monospace";
+  if (count <= 24) {
+    overlay.fillStyle = "#d2ecf4";
+    overlay.textAlign = "center";
+    for (let i = 0; i < count; i++) {
+      const p = i * 4;
+      const labelX = x + (ends[p] + ends[p + 2]) * scale / 2;
+      const labelY = y - (ends[p + 1] + ends[p + 3]) * scale / 2 - 5;
+      overlay.fillText(i + 1, labelX, labelY);
+    }
+  }
+  if (position > 0 && position <= count) {
+    const p = (position - 1) * 4;
+    const x1 = x + ends[p] * scale, y1 = y - ends[p + 1] * scale;
+    const x2 = x + ends[p + 2] * scale, y2 = y - ends[p + 3] * scale;
+    drawArrow(overlay, x1, y1, x2, y2, "#101721", 6);
+    drawArrow(overlay, x1, y1, x2, y2, "#ffbd72", 2.8);
+    if (count > 24) {
+      overlay.textAlign = "left";
+      overlay.fillStyle = "#ffbd72";
+      overlay.fillText(`#${number.format(position)}`, 13, 18);
+    }
+  }
+  if (draft?.length) {
+    const path = new Path2D();
+    traceRing(path, draft);
+    overlay.strokeStyle = "#ffbd72";
+    overlay.lineWidth = 2;
+    overlay.stroke(path);
+    overlay.fillStyle = "#ffbd72";
+    for (const [px, py] of draft) {
+      overlay.beginPath();
+      overlay.arc(x + px * scale, y - py * scale, 3.5, 0, Math.PI * 2);
+      overlay.fill();
+    }
+  }
+}
+
+function redraw() {
+  const {width, height} = $("stage").getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (paintedWidth !== width || paintedHeight !== height || paintedDpr !== dpr) {
+    for (const context of [base, overlay]) {
+      context.canvas.width = Math.round(width * dpr);
+      context.canvas.height = Math.round(height * dpr);
+      context.setTransform(context.canvas.width / width, 0, 0, context.canvas.height / height, 0, 0);
+    }
+    paintedWidth = width;
+    paintedHeight = height;
+    paintedDpr = dpr;
+  }
+  viewRevision++;
+  view = fitView(width, height, modelBounds());
+  batches = buildBatches();
+  paintBase();
+  paintOverlay();
+  $("scaleLabel").textContent = `每格 ${number.format(gridSpacing())} mm`;
+}
+
+function syncControls() {
+  const count = segmentCount();
+  $("shapeControls").disabled = busy;
+  $("parameterControls").disabled = busy;
+  $("tests").disabled = busy;
+  $("stress").disabled = busy;
+  $("exportDxf").disabled = busy || !exportReady;
+  $("undo").disabled = !draft?.length;
+  $("closeRing").disabled = !draft || draft.length < 3;
+  $("newRing").textContent = draft ? "取消绘制" : "开始画轮廓";
+  $("overlay").classList.toggle("drawing", draft !== null && !busy);
+  $("reset").disabled = busy || (!step && timer === null);
+  $("prev").disabled = busy || step === 0;
+  $("next").disabled = busy || step === count;
+  $("play").disabled = busy || count === 0;
+  $("play").textContent = timer === null ? "播放" : "暂停";
+  $("progress").textContent = `${number.format(step)} / ${number.format(count)}`;
+}
+
+function pause() {
+  clearInterval(timer);
+  timer = null;
+}
+
+function setStep(value) {
+  step = Math.max(0, Math.min(segmentCount(), value));
+  paintOverlay();
+  syncControls();
+}
+
+function readParams() {
+  return {angle: $("angle").valueAsNumber, spacing: $("spacing").valueAsNumber, offset: $("offset").valueAsNumber};
+}
+
+function writeParams(params) {
+  for (const [id, value] of Object.entries(params)) $(id).value = value;
+}
+
+function compute(params, amount) {
+  const effective = offsetRings(rings, amount);
+  const start = performance.now();
+  const result = scanFill(effective.rings, params);
+  const time = performance.now() - start;
+  return {result, time, effective};
+}
+
+function showResult({result, time, effective}) {
+  pause();
+  fill = result;
+  effectiveRings = effective?.rings ?? [];
+  exportReady = effectiveRings.length > 0;
+  $("dxfReport").hidden = true;
+  step = 0;
+  $("length").textContent = number.format(fill.length);
+  $("count").textContent = number.format(segmentCount());
+  $("rows").textContent = number.format(fill.rows);
+  $("time").textContent = formatMs(time);
+  redraw();
+  syncControls();
+}
+
+function calculate(message) {
+  let computed;
+  try {
+    computed = compute(readParams(), $("contourOffset").valueAsNumber);
+  } catch (error) {
+    showResult({result: scanFill([], {angle: 0, spacing: 1, offset: 0}), time: 0});
+    for (const id of ["length", "count", "rows", "time"]) $(id).textContent = "—";
+    status(error.message + " 保留原轮廓。", true);
+    return;
+  }
+  showResult(computed);
+  status(computed.effective.warning || message ||
+    (segmentCount() ? "点「下一步」查看首段的加工方向。" : "当前参数没有生成填充段。"),
+    Boolean(computed.effective.warning));
+}
+
+function changeShape(nextRings, key, message) {
+  rings = nextRings;
+  draft = null;
+  $("preset").value = key;
+  calculate(message);
+}
+
+// Hand-drawn points snap to integer hundredths of a mm for topology checks.
+function turn(a, b, c) {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+
+function onBox(a, b, p) {
+  return p.every((value, axis) => value >= Math.min(a[axis], b[axis]) && value <= Math.max(a[axis], b[axis]));
+}
+
+function edgesMeet(a, b, c, d) {
+  const abC = turn(a, b, c), abD = turn(a, b, d);
+  const cdA = turn(c, d, a), cdB = turn(c, d, b);
+  if (abC === 0 && onBox(a, b, c) || abD === 0 && onBox(a, b, d) ||
+      cdA === 0 && onBox(c, d, a) || cdB === 0 && onBox(c, d, b)) return true;
+  return abC * abD < 0 && cdA * cdB < 0;
+}
+
+function validateRing(points) {
+  const snapped = points.map(point => point.map(value => Math.round(value * 100)));
+  if (new Set(snapped.map(point => point.join(","))).size !== snapped.length) return "轮廓有重复顶点。";
+  let twiceArea = 0;
+  for (let i = 0; i < snapped.length; i++) {
+    const a = snapped[i];
+    const b = snapped[(i + 1) % snapped.length];
+    const c = snapped[(i + 2) % snapped.length];
+    if (turn(a, b, c) === 0 && (onBox(a, b, c) || onBox(b, c, a))) return "轮廓有折返重叠边。";
+    twiceArea += a[0] * b[1] - b[0] * a[1];
+    for (let j = i + 2; j < snapped.length; j++) {
+      if (i === 0 && j === snapped.length - 1) continue;
+      if (edgesMeet(a, b, snapped[j], snapped[(j + 1) % snapped.length])) return "轮廓边相交，请撤点后重画。";
+    }
+    for (const ring of rings) {
+      for (let j = 0; j < ring.length; j++) {
+        const start = ring[j].map(value => value * 100);
+        const end = ring[(j + 1) % ring.length].map(value => value * 100);
+        if (edgesMeet(a, b, start, end)) return "新轮廓与已有轮廓接触或相交。";
+      }
+    }
+  }
+  return twiceArea === 0 ? "轮廓面积为零。" : "";
+}
+
+$("preset").addEventListener("change", event => {
+  const key = event.target.value;
+  writeParams(key === "circle" ? {angle: 0, spacing: 1, offset: 0.5} : {angle: 0, spacing: 2, offset: 1});
+  changeShape(presets[key], key);
+});
+$("clear").addEventListener("click", () => changeShape([], "custom", "画布已清空。点「开始画轮廓」添加顶点。"));
+$("newRing").addEventListener("click", () => {
+  if (draft) {
+    draft = null;
+    paintOverlay();
+    syncControls();
+    status("已取消当前绘制。");
+    return;
+  }
+  if (rings.length >= 16) {
+    status("手绘最多支持 16 个轮廓。", true);
+    return;
+  }
+  pause();
+  draft = [];
+  syncControls();
+  status("依次点击画布添加顶点。画孔洞时将新轮廓画在已有轮廓内部。");
+});
+$("overlay").addEventListener("click", event => {
+  if (!draft || busy) return;
+  if (draft.length >= 256) {
+    status("每个手绘轮廓最多支持 256 个点。", true);
+    return;
+  }
+  const bounds = $("overlay").getBoundingClientRect();
+  const x = (event.clientX - bounds.left - view.x) / view.scale;
+  const y = (view.y - (event.clientY - bounds.top)) / view.scale;
+  draft.push([Math.round(x * 100) / 100, Math.round(y * 100) / 100]);
+  paintOverlay();
+  syncControls();
+  status(`本轮廓已有 ${draft.length} 个点。`);
+});
+$("undo").addEventListener("click", () => {
+  draft.pop();
+  paintOverlay();
+  syncControls();
+  status(`本轮廓已有 ${draft.length} 个点。`);
+});
+$("closeRing").addEventListener("click", () => {
+  const error = validateRing(draft);
+  if (error) status(error, true);
+  else changeShape([...rings, draft], "custom", "轮廓已闭合。可以继续添加孔洞或分离轮廓。");
+});
+$("params").addEventListener("submit", event => {
+  event.preventDefault();
+  if (!busy) calculate(draft ? "已计算闭合轮廓。当前手绘轮廓闭合后才参与填充。" : "");
+});
+$("params").addEventListener("input", () => {
+  exportReady = false;
+  $("dxfReport").hidden = true;
+  syncControls();
+  status("参数已修改。计算填充后可导出当前结果。");
+});
+$("reset").addEventListener("click", () => { pause(); setStep(0); });
+$("prev").addEventListener("click", () => { pause(); setStep(step - 1); });
+$("next").addEventListener("click", () => { pause(); setStep(step + 1); });
+$("play").addEventListener("click", () => {
+  if (timer !== null) {
+    pause();
+    syncControls();
+    return;
+  }
+  if (step === segmentCount()) setStep(0);
+  function advance() {
+    const next = step + 1;
+    if (next >= segmentCount()) pause();
+    setStep(next);
+  }
+  timer = setInterval(advance, 260);
+  advance();
+});
+$("tests").addEventListener("click", () => {
+  const results = [...runUnitTests(), ...runV3Tests()];
+  const out = $("testReport");
+  out.hidden = false;
+  out.textContent = results.map(({name, passed, error}) => `${passed ? "通过" : "失败"} · ${name}${error ? "\n  " + error : ""}`)
+    .concat(`${results.filter(result => result.passed).length}/${results.length} 通过`).join("\n");
+});
+$("exportDxf").addEventListener("click", () => {
+  if (!exportReady || busy) return;
+  const out = $("dxfReport");
+  out.hidden = false;
+  try {
+    const text = writeDxf(effectiveRings, fill.segments);
+    const checked = verifyDxf(text, effectiveRings, fill.segments);
+    const url = URL.createObjectURL(new Blob([text], {type: "application/dxf"}));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "laser-scanline-v3.dxf";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    out.textContent = `DXF 回读通过 · ${number.format(checked.contours)} 个轮廓 + ${number.format(checked.lines)} 条线段\n坐标最大差 ${checked.maxDifference} mm`;
+  } catch (error) {
+    out.textContent = error.message;
+    status("DXF 未导出。", true);
+  }
+});
+
+const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+async function measureFrames(repaint, revision) {
+  const duration = 1000;
+  const origin = await nextFrame();
+  let previous = origin;
+  const intervals = [];
+  let paintMs = 0;
+  let i = 0;
+  while (previous - origin < duration) {
+    if (document.hidden || revision !== viewRevision) throw new Error("压测中画布尺寸或页面可见性变化，请重试。");
+    const start = performance.now();
+    if (repaint) paintBase();
+    paintOverlay(1 + Math.floor(segmentCount() * ((i++ % 60) / 60)));
+    paintMs += performance.now() - start;
+    const time = await nextFrame();
+    intervals.push(time - previous);
+    previous = time;
+  }
+  if (document.hidden || revision !== viewRevision) throw new Error("压测中画布尺寸或页面可见性变化，请重试。");
+  const sorted = intervals.slice().sort((a, b) => a - b);
+  return {
+    fps: intervals.length * 1000 / (previous - origin),
+    p95: sorted[Math.ceil(sorted.length * 0.95) - 1],
+    paintMs: paintMs / intervals.length,
+    frames: intervals.length,
+  };
+}
+
+$("stress").addEventListener("click", async () => {
+  if (busy) return;
+  busy = true;
+  pause();
+  syncControls();
+  const out = $("benchReport");
+  out.hidden = false;
+  out.textContent = "压测中，保持页面在前台。";
+  try {
+    await nextFrame();
+    await nextFrame();
+    rings = STRESS;
+    draft = null;
+    $("preset").value = "stress";
+    writeParams({...STRESS_PARAMS, contourOffset: 0});
+    const computed = compute(STRESS_PARAMS, 0);
+    const setupStart = performance.now();
+    showResult(computed);
+    const setupMs = performance.now() - setupStart;
+    if (segmentCount() !== 100_000 || fill.rows !== 100_000 || fill.length !== 10_000_000) {
+      throw new Error("压测几何与解析结果不一致。");
+    }
+    const revision = viewRevision;
+    const cached = await measureFrames(false, revision);
+    const baseline = await measureFrames(true, revision);
+    const row = (label, result) => `${label} ${result.fps.toFixed(1)} FPS · ${result.frames} 帧\n  P95 帧间隔 ${result.p95.toFixed(1)} ms · 绘图调用均值 ${formatMs(result.paintMs)} ms`;
+    out.textContent = [
+      "100 × 100 mm，线距 0.001 mm",
+      "100,000 行 · 100,000 段 · 10,000,000 mm",
+      `V1 解析扫描 ${formatMs(computed.time)} ms · 首绘准备 ${formatMs(setupMs)} ms`,
+      row("缓存底图", cached),
+      row("逐帧重绘底图", baseline),
+      "各测约 1 秒，FPS 按 rAF 回调间隔计算。",
+    ].join("\n");
+    status("压测完成。可切换预置轮廓，或继续单步查看压测路径。");
+  } catch (error) {
+    out.textContent = `压测失败 · ${error.message}`;
+    status(error.message, true);
+  } finally {
+    busy = false;
+    paintOverlay();
+    syncControls();
+  }
+});
+
+calculate();
+new ResizeObserver(() => {
+  const {width, height} = $("stage").getBoundingClientRect();
+  if (width !== paintedWidth || height !== paintedHeight) redraw();
+}).observe($("stage"));
+window.addEventListener("resize", () => {
+  if (Math.min(window.devicePixelRatio || 1, 2) !== paintedDpr) redraw();
+});
+</script>
+</body>
+</html>
