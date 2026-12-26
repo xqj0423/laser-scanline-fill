@@ -6,6 +6,18 @@ A single-file, offline demo of parallel scanline hatch fill for laser and CNC to
 
 ![带孔矩形，实线为原轮廓，蓝色虚线为内缩后的轮廓，编号彩线为按加工顺序生成的填充线段](docs/screenshot.png)
 
+## Try it · Verify a DXF
+
+Open `index.html` offline. Click **计算填充** with the defaults, then **导出 DXF**. Expect two closed contours and six hatch lines in millimeters. The separate offset example below uses different settings.
+
+```bash
+python -m pip install playwright==1.66.1 ezdxf==1.4.5
+python -m playwright install chromium
+python tests/browser.py
+```
+
+脚本在两种视口下断网运行内置测试，再用 ezdxf 独立读取浏览器下载文件。默认样例与下方八线段样例的参数不同。此检查不涉及设备控制或实机加工。
+
 ## 原理
 
 - **平行扫描线**：将轮廓投影到扫描方向和法向坐标，按线距及起点偏移生成扫描行。每行求交并排序，两两配对，仅填充位于材料内的线段。相邻有效行采用蛇形方向。
